@@ -1,6 +1,8 @@
 # ==============================================================================
-# 🧩 英文全能練習系統 (V2.9.597 - 任務題目列表與翻譯解析頁)
+# 🧩 英文全能練習系統 (V2.9.598 - 任務題目列表與翻譯解析頁)
 # ==============================================================================
+# 🆕 2.9.598：閱讀題每一小題限時 180 秒（競賽模式除外），顯示「本題剩餘時間」倒數；時間到判為逾時（❌）並顯示答案。
+#              老師另外設定的「每個題組作答時間」照舊同時計算。
 # 🆕 2.9.597：用 LINE 內建瀏覽器（或小米瀏覽器）開啟時，最上面提醒「不能錄音，請用 Chrome 開啟」並附開啟按鈕。
 # 🆕 2.9.596：任務列表「🔍 搜尋任務」的題型多一個「🗣️ 對話練習」（排第一個），對話練習任務名稱改成「[D編號] 🗣️ 對話練習-…」。
 # 🆕 2.9.595：「✏️ 修改」也能改英文題目和選項（單選題目、閱讀題目＋選項A–D、重組／朗讀／聽力的英文句子、單字）。
@@ -136,7 +138,7 @@ if dlgp is not None:
     except Exception as _e_dlg2:
         _DLG_ERR = f"{type(_e_dlg2).__name__}: {_e_dlg2}"
 
-VERSION = "2.9.597"
+VERSION = "2.9.598"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -461,7 +463,9 @@ def _task_time_limits(task_key) -> tuple:
         pass
     return (mc, rm)
 
-def _qt_timer(scope: str, limit: int) -> bool:
+RM_Q_LIMIT = 180   # V2.9.598：閱讀題每一小題限時（秒）
+
+def _qt_timer(scope: str, limit: int, label: str = "剩餘時間") -> bool:
     """限時倒數：回傳 True 表示時間已到。scope 相同的題目共用同一個計時（閱讀題組）"""
     import time as _t
     _ss = st.session_state
@@ -485,7 +489,7 @@ def _qt_timer(scope: str, limit: int) -> bool:
         mm, sx = divmod(remain, 60)
         txt = f"{mm} 分 {sx:02d} 秒" if mm else f"{sx} 秒"
         col = "#d93025" if remain <= 10 else "inherit"
-        st.markdown(f"<div style='font-size:1.05rem;font-weight:600;color:{col}'>⏱️ 剩餘時間：{txt}</div>",
+        st.markdown(f"<div style='font-size:1.05rem;font-weight:600;color:{col}'>⏱️ {label}：{txt}</div>",
                     unsafe_allow_html=True)
     _qt_countdown()
     return False
@@ -6393,6 +6397,17 @@ if st.session_state.quiz_loaded:
                 f"rm_choice_{st.session_state.q_idx}": "",
             })
             _log_timeout(q, _rm_lim)
+            st.rerun()
+
+        # V2.9.598：每一小題限時 180 秒（競賽模式除外）
+        _rq_lim = 0 if _race_mode else RM_Q_LIMIT
+        if _rq_lim and not st.session_state.get('show_analysis') and _qt_timer(f"rq|{st.session_state.q_idx}", _rq_lim, "本題剩餘時間"):
+            st.session_state.update({
+                "current_res": f"⏰ 本題時間到（{_rq_lim} 秒）！正確答案：{rm_correct}",
+                "show_analysis": True,
+                f"rm_choice_{st.session_state.q_idx}": "",
+            })
+            _log_timeout(q, _rq_lim)
             st.rerun()
 
         st.markdown(RM_PASSAGE_CSS, unsafe_allow_html=True)
