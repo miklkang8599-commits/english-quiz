@@ -8,6 +8,7 @@
 # 每句：假名＋中文 → 🔊 AI 示範（正常／慢速）→ 🎙️ 錄音 → AI 評分 → 寫入作答紀錄（logs）
 # ==============================================================================
 
+import hashlib
 import html
 import io
 import re
@@ -16,12 +17,31 @@ import time
 import pandas as pd
 import streamlit as st
 
-JP_VERSION = "2.9.603"
+JP_VERSION = "2.9.604"
 JP_USERS = {"0805"}            # 可以練日文的學生帳號（登入帳號，不含 EA）
 JP_SHEET = "日文句子"
 JP_VOICE = "nova"
 JP_DASH_URL = "https://english-dashboard-nqgpt4hvsdivkmqvslhgbu.streamlit.app/"
 JP_REPORT_TTL = 12 * 3600
+JP_AUDIO_BUCKET = "dialog_audio"   # V2.9.604：錄音存在對話練習同一個 Supabase 儲存空間（jp/ 資料夾）
+
+
+def audio_dir(name, qid):
+    """V2.9.604：錄音資料夾 jp/<姓名雜湊>/<題目ID>（dashboard 用同樣規則找）"""
+    h = hashlib.sha1(str(name or "").strip().encode("utf-8")).hexdigest()[:16]
+    return f"jp/{h}/{qid}"
+
+
+def _save_audio(ctx, qid, b):
+    if not (b and qid and ctx.get("sb")):
+        return ""
+    path = f"{audio_dir(ctx.get('user_name'), qid)}/{ctx['now']().strftime('%Y%m%d%H%M%S')}.wav"
+    try:
+        ctx["sb"]().storage.from_(JP_AUDIO_BUCKET).upload(path, b, {"content-type": "audio/wav"})
+        return path
+    except Exception as e:
+        st.session_state["jp_audio_err"] = f"錄音上傳失敗（分數仍會記錄）：{type(e).__name__}: {e}"
+        return ""
 
 
 def allowed(ctx) -> bool:
@@ -245,7 +265,10 @@ def _render_run(ctx, run):
             res = {"sig": sig, "heard": heard, "score": score, "ja": ja, "qid": _s(r.get("題目ID"))}
             run["results"][i] = res
             if score is not None:
+                _save_audio(ctx, _s(r.get("題目ID")), b)
                 _log(ctx, run, r, heard, score)
+    if st.session_state.get("jp_audio_err"):
+        st.caption("⚠️ " + st.session_state.pop("jp_audio_err"))
     if res:
         sc = res.get("score")
         (st.success if (sc or 0) >= 70 else st.warning)(f"{_grade(sc)}　{'' if sc is None else str(sc) + ' 分'}")
