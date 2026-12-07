@@ -1,6 +1,7 @@
 # ==============================================================================
-# 🧩 英文全能練習系統 (V2.9.599 - 任務題目列表與翻譯解析頁)
+# 🧩 英文全能練習系統 (V2.9.600 - 任務題目列表與翻譯解析頁)
 # ==============================================================================
+# 🆕 2.9.600：單字重組作答結果（答對／答錯／時間到）不再重複顯示兩次。
 # 🆕 2.9.599：拼單字-單字重組每題限時 120 秒（原本任務設定多為 60 秒、閒置 90 秒跳回），倒數每秒更新，時間到顯示答案並判 ❌；
 #              指派表單預設也改 120 秒（老師設 0 = 不限照舊）。練習模式「🔁 再練習一次」會重新計時（閱讀 180 秒也是）。
 # 🆕 2.9.598：閱讀題每一小題限時 180 秒（競賽模式除外），顯示「本題剩餘時間」倒數；時間到判為逾時（❌）並顯示答案。
@@ -140,7 +141,7 @@ if dlgp is not None:
     except Exception as _e_dlg2:
         _DLG_ERR = f"{type(_e_dlg2).__name__}: {_e_dlg2}"
 
-VERSION = "2.9.599"
+VERSION = "2.9.600"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -7484,7 +7485,8 @@ if st.session_state.quiz_loaded:
                     st.rerun()
 
     if st.session_state.get('show_analysis') and not is_reading and not is_reading_mcq and not is_listen_phon and not is_listen_sent:
-        st.warning(st.session_state.current_res)
+        if not is_vocab:   # V2.9.600：單字重組的結果已在題目區顯示，不重複
+            st.warning(st.session_state.current_res)
         # 重組題：顯示 TTS（男聲 + 自然聲音，0.8倍速）
         if not is_mcq and not is_vocab:
             _reorder_ans = str(q.get('重組英文答案') or q.get('英文答案') or '').strip()
