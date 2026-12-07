@@ -16,15 +16,54 @@ import time
 import pandas as pd
 import streamlit as st
 
-JP_VERSION = "2.9.602"
+JP_VERSION = "2.9.603"
 JP_USERS = {"0805"}            # 可以練日文的學生帳號（登入帳號，不含 EA）
 JP_SHEET = "日文句子"
 JP_VOICE = "nova"
+JP_DASH_URL = "https://english-dashboard-nqgpt4hvsdivkmqvslhgbu.streamlit.app/"
+JP_REPORT_TTL = 12 * 3600
 
 
 def allowed(ctx) -> bool:
     uid = str(ctx.get("user_id", "") or "")
     return ctx.get("is_admin") or (uid[2:] if uid.startswith("EA") else uid) in JP_USERS
+
+
+def _secret_any(k, node=None, depth=0):
+    """先找最上層，再往 [區段] 裡找"""
+    node = st.secrets if node is None else node
+    try:
+        if k in node:
+            v = node[k]
+            if not hasattr(v, "keys"):
+                return str(v).strip().strip('"')
+        if depth < 2:
+            for kk in list(node.keys()):
+                try:
+                    sub = node[kk]
+                except Exception:
+                    continue
+                if hasattr(sub, "keys"):
+                    r = _secret_any(k, sub, depth + 1)
+                    if r:
+                        return r
+    except Exception:
+        pass
+    return ""
+
+
+def report_url(name):
+    """V2.9.603：學生自己的學習報告連結（dashboard 家長連結同一種簽章，金鑰 PARENT_LINK_KEY，12 小時有效）"""
+    import hashlib
+    import hmac
+    from urllib.parse import quote
+    base = (_secret_any("DASHBOARD_URL") or JP_DASH_URL).rstrip("/") + "/"
+    key = _secret_any("PARENT_LINK_KEY")
+    if not key or not name:
+        return base, False
+    exp = int(time.time()) + JP_REPORT_TTL
+    sig = hmac.new(key.encode(), f"P|{name}|{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{base}?view_stu={quote(name)}&exp={exp}&sig={sig}", True
 
 
 def _s(v):
@@ -124,6 +163,11 @@ def render_entry(ctx):
         _render_run(ctx, run)
         st.stop()
     df = _load(ctx["conn"])
+    if not ctx.get("is_admin"):
+        _url, _signed = report_url(str(ctx.get("user_name", "") or "").strip())
+        st.link_button("📊 我的學習報告（日文跟讀紀錄）", _url, use_container_width=True)
+        if not _signed:
+            st.caption("開啟後請用自己的帳號密碼登入")
     with st.expander("🇯🇵 日文跟讀", expanded=not ctx.get("is_admin")):
         if df.empty:
             st.info(f"還沒有日文句子（題庫試算表要有「{JP_SHEET}」工作表）。")
