@@ -1,6 +1,8 @@
 # ==============================================================================
-# 🧩 英文全能練習系統 (V2.9.598 - 任務題目列表與翻譯解析頁)
+# 🧩 英文全能練習系統 (V2.9.599 - 任務題目列表與翻譯解析頁)
 # ==============================================================================
+# 🆕 2.9.599：拼單字-單字重組每題限時 120 秒（原本任務設定多為 60 秒、閒置 90 秒跳回），倒數每秒更新，時間到顯示答案並判 ❌；
+#              指派表單預設也改 120 秒（老師設 0 = 不限照舊）。練習模式「🔁 再練習一次」會重新計時（閱讀 180 秒也是）。
 # 🆕 2.9.598：閱讀題每一小題限時 180 秒（競賽模式除外），顯示「本題剩餘時間」倒數；時間到判為逾時（❌）並顯示答案。
 #              老師另外設定的「每個題組作答時間」照舊同時計算。
 # 🆕 2.9.597：用 LINE 內建瀏覽器（或小米瀏覽器）開啟時，最上面提醒「不能錄音，請用 Chrome 開啟」並附開啟按鈕。
@@ -138,7 +140,7 @@ if dlgp is not None:
     except Exception as _e_dlg2:
         _DLG_ERR = f"{type(_e_dlg2).__name__}: {_e_dlg2}"
 
-VERSION = "2.9.598"
+VERSION = "2.9.599"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -464,6 +466,7 @@ def _task_time_limits(task_key) -> tuple:
     return (mc, rm)
 
 RM_Q_LIMIT = 180   # V2.9.598：閱讀題每一小題限時（秒）
+VT_Q_LIMIT = 120   # V2.9.599：拼單字-單字重組每題限時（秒）
 
 def _qt_timer(scope: str, limit: int, label: str = "剩餘時間") -> bool:
     """限時倒數：回傳 True 表示時間已到。scope 相同的題目共用同一個計時（閱讀題組）"""
@@ -2411,7 +2414,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                 # 難度設定
                 vm1, vm2, vm3 = st.columns(3)
                 vt_mode  = vm1.selectbox("模式鎖定", ["學生自選", "拆字母", "鍵盤"], key="vt_mode")
-                vt_timer = vm2.number_input("限時（秒，0=不限）", 0, 300, 60, key="vt_timer")
+                vt_timer = vm2.number_input("限時（秒，0=不限）", 0, 300, VT_Q_LIMIT, key="vt_timer")
                 vt_extra = vm3.number_input("干擾字母數", 0, 10, 0, key="vt_extra")
 
                 st.caption(f"📚 範圍 {v_total} 題 → 篩選後 {len(df_v_scope_t1)} 題")
@@ -2633,7 +2636,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                 vocab_cfg = ""
                 if has_v:
                     vt_mode_val  = st.session_state.get('vt_mode', '學生自選')
-                    vt_timer_val = st.session_state.get('vt_timer', 60)
+                    vt_timer_val = st.session_state.get('vt_timer', VT_Q_LIMIT)
                     vt_extra_val = st.session_state.get('vt_extra', 0)
                     vocab_cfg = f"{vt_mode_val}|{vt_timer_val}|{vt_extra_val}"
                 # V2.9.543：單選／閱讀作答時間附在「單字設定」後段
@@ -5883,6 +5886,12 @@ if st.session_state.quiz_loaded:
     try:
         _cur_q0 = st.session_state.quiz_list[st.session_state.q_idx]
         _no_q_timer = bool(str(_cur_q0.get("題組") or "").strip()) or _cur_q0.get("_type") == "reading_mcq"
+        # V2.9.599：單字重組題由題內 120 秒倒數計時（老師設 0 = 不限時則改為閒置 120 秒）
+        if _cur_q0.get("_type") == "vocab":
+            if int(_cur_q0.get("_vocab_timer", 0) or 0) > 0:
+                _no_q_timer = True
+            else:
+                _idle_limit = VT_Q_LIMIT
     except Exception:
         _no_q_timer = False
 
@@ -6676,6 +6685,8 @@ if st.session_state.quiz_loaded:
             st.stop()
         task_mode    = q.get("_vocab_mode", "自選")
         use_timer    = 0 if (_typing_mode or _ec_mode) else int(q.get("_vocab_timer", 0) or 0)
+        if use_timer > 0:
+            use_timer = VT_Q_LIMIT   # V2.9.599：一律 120 秒（舊任務存的 60 秒也改用 120）
         extra_letters= int(q.get("_vocab_extra", 0)) if q.get("_vocab_extra") is not None else 0
 
 
@@ -6698,14 +6709,8 @@ if st.session_state.quiz_loaded:
 
         # 限時倒數（多次打字練習模式下不限時）
         if use_timer > 0 and not _typing_mode:
-            if st.session_state.get("vocab_q_idx") != st.session_state.q_idx or not st.session_state.get("vocab_start_time"):
-                st.session_state["vocab_start_time"] = get_now().timestamp()
-                st.session_state["vocab_q_idx"] = st.session_state.q_idx
-            _vst = st.session_state.get("vocab_start_time") or get_now().timestamp()
-            elapsed = get_now().timestamp() - _vst
-            remain  = max(0, use_timer - int(elapsed))
-            st.markdown(f"⏱️ 剩餘時間：**{remain} 秒**")
-            if remain == 0 and not st.session_state.get("show_analysis"):
+            # V2.9.599：改用每秒更新的倒數（_qt_timer）
+            if _qt_timer(f"vt|{st.session_state.q_idx}", use_timer) and not st.session_state.get("show_analysis"):
                 st.session_state.update({"current_res": f"⏰ 時間到！答案是：{word}", "show_analysis": True})
                 _timeout_ans = "".join(st.session_state.get(f"vocab_ans_{st.session_state.q_idx}", [])) or st.session_state.get(f"vocab_kb_{st.session_state.q_idx}", "")
                 st.session_state['answered_count'] = st.session_state.get('answered_count', 0) + 1
@@ -7622,6 +7627,10 @@ if st.session_state.quiz_loaded:
         if c_nav[1].button("🎙️ 重錄" if is_reading else "🔁 再練習一次", use_container_width=True, key="retry_q_btn"):
             _rdn = f"rd_rec_n_{st.session_state.q_idx}"
             st.session_state[_rdn] = st.session_state.get(_rdn, 0) + 1   # 換一個新的錄音元件
+            # V2.9.599：這一題的限時（閱讀 180 秒／單字重組 120 秒）重新計算
+            _dl = st.session_state.get("_qt_deadlines", {})
+            for _k in [k for k in _dl if k.endswith(f"|rq|{st.session_state.q_idx}") or k.endswith(f"|vt|{st.session_state.q_idx}")]:
+                _dl.pop(_k, None)
             _clear_q()
             st.session_state.update({
                 "show_analysis": False, "current_res": "",
