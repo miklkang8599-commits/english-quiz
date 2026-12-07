@@ -16,7 +16,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-JP_VERSION = "2.9.601"
+JP_VERSION = "2.9.602"
 JP_USERS = {"0805"}            # 可以練日文的學生帳號（登入帳號，不含 EA）
 JP_SHEET = "日文句子"
 JP_VOICE = "nova"
@@ -152,6 +152,7 @@ def render_entry(ctx):
                 "rows": sel.to_dict("records"), "i": 0, "results": {}, "done": False,
                 "task": f"🇯🇵 日文跟讀-{drama}-第{ep}集", "start_no": int(start), "t0": time.time(),
                 "rid": int(time.time() * 1000),
+                "start_at": ctx["now"]().strftime("%Y-%m-%d %H:%M:%S"),
             }
             st.rerun()
 
@@ -239,7 +240,8 @@ def _log(ctx, run, r, heard, score):
     try:
         ctx["log"]({"時間": ctx["now"]().strftime("%Y-%m-%d %H:%M:%S"), "姓名": ctx["user_name"], "分組": ctx["group_id"],
                     "題目ID": _s(r.get("題目ID")) or "JP", "結果": "🎤 朗讀", "學生答案": heard, "分數": score,
-                    "任務名稱": run["task"], "作答秒數": round(time.time() - run.get("t0", time.time()))})
+                    "任務名稱": run["task"], "作答秒數": round(time.time() - run.get("t0", time.time())),
+                    "練習方式": "🇯🇵 日文跟讀", "開始時間": run.get("start_at", "")})
         run["t0"] = time.time()
     except Exception as e:
         st.error(f"❌ 紀錄寫入失敗：{e}")
