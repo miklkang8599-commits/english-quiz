@@ -1,6 +1,7 @@
 # ==============================================================================
-# 🧩 英文全能練習系統 (V2.9.601 - 任務題目列表與翻譯解析頁)
+# 🧩 英文全能練習系統 (V2.9.602 - 任務題目列表與翻譯解析頁)
 # ==============================================================================
+# 🆕 2.9.602：日文跟讀紀錄附上練習方式「🇯🇵 日文跟讀」和開始時間（學習紀錄網站不再顯示「朗讀（推測）」）。
 # 🆕 2.9.601：🇯🇵 日文跟讀（jp_practice.py）：只有帳號 0805 和老師看得到，讀「日文句子」工作表；
 #              每句顯示假名＋中文、AI 示範（可慢速）、錄音評分，寫入作答紀錄。
 # 🆕 2.9.600：單字重組作答結果（答對／答錯／時間到）不再重複顯示兩次。
@@ -153,7 +154,7 @@ try:
 except Exception as _e_jp0:
     jpp = None
 
-VERSION = "2.9.601"
+VERSION = "2.9.602"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -4449,7 +4450,13 @@ if not st.session_state.quiz_loaded:
     # V2.9.601：日文跟讀（只有指定帳號和老師看得到；正在練時這裡畫練習畫面並停止）
     if jpp is not None:
         try:
-            jpp.render_entry(dict(_dlg_ctx(), log=lambda _r: _insert_log(get_supabase(), _to_en_logs(_r)), now=get_now))
+            def _jp_log(_r):
+                _mode, _start = _r.pop("練習方式", ""), _r.pop("開始時間", "")
+                _en = _to_en_logs(_r)
+                if _mode:
+                    _en["practice_mode"], _en["session_start"] = _mode, _start
+                return _insert_log(get_supabase(), _en)
+            jpp.render_entry(dict(_dlg_ctx(), log=_jp_log, now=get_now))
         except Exception as _e_jp:
             if type(_e_jp).__name__ in ("StopException", "RerunException", "RerunData"):
                 raise
