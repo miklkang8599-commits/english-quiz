@@ -154,7 +154,8 @@ try:
 except Exception as _e_jp0:
     jpp = None
 
-VERSION = "2.9.602"
+# V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+VERSION = "2.9.605"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -6893,84 +6894,99 @@ if st.session_state.quiz_loaded:
                 st.session_state[ans_key_v] = []
 
             # ── 拆字母模式 ────────────────────────────────────────────────────
+            # V2.9.605：字母區是 st.fragment，按鈕用 on_click 改狀態 → 點字母只重畫這一塊，不再整頁重跑兩次
             if "拆字母" in vocab_mode:
-                current_ans = st.session_state[ans_key_v]
-                # 答案顯示區
-                if current_ans:
-                    letters_html = "".join([
-                        f"<span style='display:inline-block;padding:4px 10px;margin:2px;background:#4a90d9;color:white;border-radius:6px;font-size:1.3rem;font-weight:700;'>{c.lower()}</span>"
-                        for c in current_ans
-                    ])
-                    ans_display = letters_html
-                else:
-                    ans_display = "<span style='color:#aaa;font-size:1rem;'>點選下方字母</span>"
-                st.markdown(f"<div style='padding:10px;min-height:50px;background:#f0f4ff;border-radius:8px;'>{ans_display}</div>", unsafe_allow_html=True)
+                def _vl_pick(_ak, _uk, _i, _ltr):
+                    _u = list(st.session_state.get(_uk, []))
+                    if _i in _u:
+                        return
+                    st.session_state[_ak] = list(st.session_state.get(_ak, [])) + [_ltr]
+                    st.session_state[_uk] = _u + [_i]
 
-                bc1, bc2, bc3 = st.columns(3)
-                if bc1.button("⬅️ 退回一步", use_container_width=True, key=f"vb_back_{st.session_state.q_idx}",
-                              disabled=st.session_state.get("show_analysis", False)):
+                def _vl_back(_ak, _uk):
+                    _a = list(st.session_state.get(_ak, []))
+                    if not _a:
+                        return
+                    _removed = _a.pop()
+                    st.session_state[_ak] = _a
+                    # 只有非空格才從 vocab_used 移除
+                    if _removed != ' ':
+                        _u = list(st.session_state.get(_uk, []))
+                        if _u:
+                            _u.pop()
+                        st.session_state[_uk] = _u
+
+                def _vl_clear(_ak, _uk):
+                    st.session_state[_ak] = []
+                    st.session_state[_uk] = []
+
+                def _vl_space(_ak):
+                    st.session_state[_ak] = list(st.session_state.get(_ak, [])) + [' ']
+
+                @st.fragment
+                def _vocab_letters_frag():
+                    _qi = st.session_state.q_idx
+                    _ak = f"vocab_ans_{_qi}"
+                    _uk = f"vocab_used_{_qi}"
+                    _done = st.session_state.get("show_analysis", False)
+                    current_ans = st.session_state.get(_ak, [])
+                    # 答案顯示區
                     if current_ans:
-                        _removed = st.session_state[ans_key_v].pop()
-                        # 只有非空格才從 vocab_used 移除
-                        if _removed != ' ':
-                            used_st = st.session_state.get(f"vocab_used_{st.session_state.q_idx}", [])
-                            if used_st:
-                                used_st.pop()
-                            st.session_state[f"vocab_used_{st.session_state.q_idx}"] = used_st
-                        st.rerun()
-                if bc2.button("🗑️ 全部清除", use_container_width=True, key=f"vb_clear_{st.session_state.q_idx}",
-                              disabled=st.session_state.get("show_analysis", False)):
-                    st.session_state[ans_key_v] = []
-                    st.session_state[f"vocab_used_{st.session_state.q_idx}"] = []
-                    st.rerun()
-                # 多字單字才顯示空格鍵
-                if len(_word_parts) > 1:
-                    if bc3.button("␣ 空格", use_container_width=True, key=f"vb_space_{st.session_state.q_idx}",
-                                  disabled=st.session_state.get("show_analysis", False)):
-                        st.session_state[ans_key_v].append(' ')
-                        st.rerun()
+                        ans_display = "".join([
+                            f"<span style='display:inline-block;padding:4px 10px;margin:2px;background:#4a90d9;color:white;border-radius:6px;font-size:1.3rem;font-weight:700;'>{c.lower()}</span>"
+                            for c in current_ans
+                        ])
+                    else:
+                        ans_display = "<span style='color:#aaa;font-size:1rem;'>點選下方字母</span>"
+                    st.markdown(f"<div style='padding:10px;min-height:50px;background:#f0f4ff;border-radius:8px;'>{ans_display}</div>", unsafe_allow_html=True)
 
-                if not st.session_state.get("show_analysis"):
-                    used_indices = set(st.session_state.get(f"vocab_used_{st.session_state.q_idx}", []))
+                    bc1, bc2, bc3 = st.columns(3)
+                    bc1.button("⬅️ 退回一步", use_container_width=True, key=f"vb_back_{_qi}",
+                               disabled=_done, on_click=_vl_back, args=(_ak, _uk))
+                    bc2.button("🗑️ 全部清除", use_container_width=True, key=f"vb_clear_{_qi}",
+                               disabled=_done, on_click=_vl_clear, args=(_ak, _uk))
+                    # 多字單字才顯示空格鍵
+                    if len(_word_parts) > 1:
+                        bc3.button("␣ 空格", use_container_width=True, key=f"vb_space_{_qi}",
+                                   disabled=_done, on_click=_vl_space, args=(_ak,))
+                    if _done:
+                        return
+
+                    used_indices = set(st.session_state.get(_uk, []))
                     # 固定 8 欄，字母位置不移動，已選走的顯示灰色佔位
                     NUM_COLS = 8
                     cols_v = st.columns(NUM_COLS)
                     for i, ltr in enumerate(letter_pool):
                         col = cols_v[i % NUM_COLS]
                         if i in used_indices:
-                            col.button("·", key=f"vl_{st.session_state.q_idx}_{i}",
-                                       use_container_width=True, disabled=True)
+                            col.button("·", key=f"vl_{_qi}_{i}", use_container_width=True, disabled=True)
                         else:
-                            if col.button(ltr.lower(), key=f"vl_{st.session_state.q_idx}_{i}",
-                                          use_container_width=True):
-                                st.session_state[ans_key_v].append(ltr)
-                                used_st = st.session_state.get(f"vocab_used_{st.session_state.q_idx}", [])
-                                used_st.append(i)
-                                st.session_state[f"vocab_used_{st.session_state.q_idx}"] = used_st
-                                st.rerun()
+                            col.button(ltr.lower(), key=f"vl_{_qi}_{i}", use_container_width=True,
+                                       on_click=_vl_pick, args=(_ak, _uk, i, ltr))
 
-                    # 選完正確字母數後自動對答（不計空格）
-                    if word and len([c for c in current_ans if c != ' ']) >= len(_clean_vocab(word)) and not st.session_state.get("show_analysis"):
+                    # 選完正確字母數後自動對答（不計空格）→ 這時才整頁重跑一次
+                    if word and len([c for c in current_ans if c != ' ']) >= len(_clean_vocab(word)):
                         is_ok = _clean_vocab("".join(current_ans)) == _clean_vocab(word)
+                        _secs = st.session_state.get(f"_q_start_time_{_qi}") and round(__import__("time").time() - st.session_state.get(f"_q_start_time_{_qi}", __import__("time").time()))
                         if _typing_mode:
                             # 多次打字練習：計數，答對才累加，達標跳題
-                            _tc_key2 = f"_typing_correct_{st.session_state.q_idx}"
+                            _tc_key2 = f"_typing_correct_{_qi}"
                             _tc_now  = int(st.session_state.get(_tc_key2, 0))
                             if is_ok:
                                 _tc_now += 1
                                 st.session_state[_tc_key2] = _tc_now
                             # 清除本次輸入，繼續練習（不設 show_analysis）
-                            st.session_state[f"vocab_ans_{st.session_state.q_idx}"] = []
-                            st.session_state[f"vocab_used_{st.session_state.q_idx}"] = []
-                            append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": "✅" if is_ok else "❌", "學生答案": "".join(current_ans), "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": st.session_state.get(f"_q_start_time_{st.session_state.q_idx}") and round(__import__("time").time() - st.session_state.get(f"_q_start_time_{st.session_state.q_idx}", __import__("time").time()))}]))
-                            # logs快取由ttl=60自動過期
+                            st.session_state[_ak] = []
+                            st.session_state[_uk] = []
+                            append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": "✅" if is_ok else "❌", "學生答案": "".join(current_ans), "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": _secs}]))
                             st.rerun()
                         else:
                             st.session_state.update({"current_res": "✅ 正確！" if is_ok else f"❌ 錯誤！正確答案：{word}", "show_analysis": True})
                             st.session_state['answered_count'] = st.session_state.get('answered_count', 0) + 1
-                            append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": "練習" if st.session_state.get("practice_mode") else ("✅" if is_ok else "❌"), "學生答案": "".join(current_ans), "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": st.session_state.get(f"_q_start_time_{st.session_state.q_idx}") and round(__import__("time").time() - st.session_state.get(f"_q_start_time_{st.session_state.q_idx}", __import__("time").time()))}]))
-                            # logs快取由ttl=60自動過期
+                            append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": "練習" if st.session_state.get("practice_mode") else ("✅" if is_ok else "❌"), "學生答案": "".join(current_ans), "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": _secs}]))
                             st.rerun()
+
+                _vocab_letters_frag()
 
             # ── 鍵盤模式 ──────────────────────────────────────────────────────
             else:
@@ -7050,35 +7066,47 @@ if st.session_state.quiz_loaded:
                             st.rerun()
 
                     # 顯示已輸入的答案（螢幕鍵盤累積）
-                    if kb_ans:
-                        st.markdown(f"<div style='font-size:1.4rem;letter-spacing:0.1em;padding:10px;background:#f0f4ff;border-radius:8px;'>{kb_ans}</div>", unsafe_allow_html=True)
+                    # V2.9.605：螢幕鍵盤也是 st.fragment + on_click，按鍵只重畫鍵盤區
+                    def _kb_add(_kk, _ch):
+                        st.session_state[_kk] = st.session_state.get(_kk, "") + _ch
 
-                    _kb_row0, _kb_row1 = st.columns([3, 1])
-                    if _kb_row1.button("🗑️ 清除", key=f"kb_clear_{st.session_state.q_idx}", use_container_width=True):
-                        st.session_state[f"vocab_kb_{st.session_state.q_idx}"] = ""
-                        st.rerun()
-                    keyboard_rows = [list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm")]
-                    for row in keyboard_rows:
-                        kb_cols = st.columns(len(row))
-                        for i, k in enumerate(row):
-                            if kb_cols[i].button(k, key=f"kb_{st.session_state.q_idx}_{k}{i}", use_container_width=True):
-                                st.session_state[f"vocab_kb_{st.session_state.q_idx}"] = st.session_state.get(f"vocab_kb_{st.session_state.q_idx}", "") + k.upper()
+                    def _kb_clr(_kk):
+                        st.session_state[_kk] = ""
+
+                    @st.fragment
+                    def _vocab_kb_frag():
+                        _qi = st.session_state.q_idx
+                        _kk = f"vocab_kb_{_qi}"
+                        if st.session_state.get("show_analysis"):
+                            return
+                        kb_ans = st.session_state.get(_kk, "")
+                        if kb_ans:
+                            st.markdown(f"<div style='font-size:1.4rem;letter-spacing:0.1em;padding:10px;background:#f0f4ff;border-radius:8px;'>{kb_ans}</div>", unsafe_allow_html=True)
+
+                        _kb_row0, _kb_row1 = st.columns([3, 1])
+                        _kb_row1.button("🗑️ 清除", key=f"kb_clear_{_qi}", use_container_width=True,
+                                        on_click=_kb_clr, args=(_kk,))
+                        keyboard_rows = [list("qwertyuiop"), list("asdfghjkl"), list("zxcvbnm")]
+                        for row in keyboard_rows:
+                            kb_cols = st.columns(len(row))
+                            for i, k in enumerate(row):
+                                kb_cols[i].button(k, key=f"kb_{_qi}_{k}{i}", use_container_width=True,
+                                                  on_click=_kb_add, args=(_kk, k.upper()))
+                        # 多字單字才顯示空格鍵
+                        if len(_word_parts) > 1:
+                            st.button("␣  空格", use_container_width=True, key=f"kb_space_{_qi}",
+                                      on_click=_kb_add, args=(_kk, " "))
+                        kb_current = st.session_state.get(_kk, "")
+                        if word and len(kb_current) >= len(_clean_vocab(word)) and len(kb_current) > 0:
+                            if st.button("✅ 檢查答案", type="primary", use_container_width=True, key=f"kb_check_{_qi}"):
+                                is_ok = _clean_vocab(kb_current) == _clean_vocab(word)
+                                st.session_state.update({"current_res": "✅ 正確！" if is_ok else f"❌ 錯誤！正確答案：{word}", "show_analysis": True})
+                                _log_result = "練習" if st.session_state.get("practice_mode") else ("✅" if is_ok else "❌")
+                                st.session_state['answered_count'] = st.session_state.get('answered_count', 0) + 1
+                                append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": _log_result, "學生答案": kb_current, "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": st.session_state.get(f"_q_start_time_{_qi}") and round(__import__("time").time() - st.session_state.get(f"_q_start_time_{_qi}", __import__("time").time()))}]))
                                 st.rerun()
-                    # 多字單字才顯示空格鍵
-                    if len(_word_parts) > 1:
-                        if st.button("␣  空格", use_container_width=True, key=f"kb_space_{st.session_state.q_idx}"):
-                            st.session_state[f"vocab_kb_{st.session_state.q_idx}"] = st.session_state.get(f"vocab_kb_{st.session_state.q_idx}", "") + " "
-                            st.rerun()
-                    kb_current = st.session_state.get(f"vocab_kb_{st.session_state.q_idx}", "")
-                    if word and len(kb_current) >= len(_clean_vocab(word)) and len(kb_current) > 0:
-                        if st.button("✅ 檢查答案", type="primary", use_container_width=True, key=f"kb_check_{st.session_state.q_idx}"):
-                            is_ok = _clean_vocab(kb_current) == _clean_vocab(word)
-                            st.session_state.update({"current_res": "✅ 正確！" if is_ok else f"❌ 錯誤！正確答案：{word}", "show_analysis": True})
-                            _log_result = "練習" if st.session_state.get("practice_mode") else ("✅" if is_ok else "❌")
-                            st.session_state['answered_count'] = st.session_state.get('answered_count', 0) + 1
-                            append_to_sheet("logs", pd.DataFrame([{"時間": get_now().strftime("%Y-%m-%d %H:%M:%S"), "姓名": st.session_state.user_name, "分組": st.session_state.group_id, "題目ID": q.get("題目ID","N/A"), "結果": _log_result, "學生答案": kb_current, "任務名稱": st.session_state.get("current_task_name",""), "作答秒數": st.session_state.get(f"_q_start_time_{st.session_state.q_idx}") and round(__import__("time").time() - st.session_state.get(f"_q_start_time_{st.session_state.q_idx}", __import__("time").time()))}]))
-                            # logs快取由ttl=60自動過期
-                            st.rerun()
+
+                    _vocab_kb_frag()
 
             # ── 多次打字練習模式：顯示進度條（答題交給下方字母池/鍵盤） ────
             if _typing_mode and is_vocab:
