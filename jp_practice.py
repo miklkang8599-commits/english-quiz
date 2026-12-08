@@ -17,7 +17,9 @@ import time
 import pandas as pd
 import streamlit as st
 
-JP_VERSION = "2.9.604"
+# V2.9.606：評分加速——轉文字改用 gpt-4o-mini-transcribe（失敗才用 whisper-1）、錄音 16kHz、
+#            跟讀畫面改成 st.fragment（錄音送出只重跑這一區）、先顯示分數再存錄音和寫紀錄
+JP_VERSION = "2.9.606"
 JP_USERS = {"0805"}            # 可以練日文的學生帳號（登入帳號，不含 EA）
 JP_SHEET = "日文句子"
 JP_VOICE = "nova"
@@ -148,7 +150,10 @@ _PUNCT = re.compile(r"[\s、。，．,.!！?？「」『』（）()…・〜～�
 def _score(audio_bytes, ja, kana):
     import openai
     cl = openai.OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
-    tr = cl.audio.transcriptions.create(model="whisper-1", file=("audio.wav", io.BytesIO(audio_bytes), "audio/wav"), language="ja")
+    try:
+        tr = cl.audio.transcriptions.create(model="gpt-4o-mini-transcribe", file=("audio.wav", io.BytesIO(audio_bytes), "audio/wav"), language="ja")
+    except Exception:
+        tr = cl.audio.transcriptions.create(model="whisper-1", file=("audio.wav", io.BytesIO(audio_bytes), "audio/wav"), language="ja")
     heard = (tr.text or "").strip()
     a, b = _PUNCT.sub("", ja), _PUNCT.sub("", heard)
     if b and (a == b or _PUNCT.sub("", kana) == b):
@@ -221,6 +226,7 @@ def render_entry(ctx):
             st.rerun()
 
 
+@st.fragment
 def _render_run(ctx, run):
     rows = run["rows"]
     if run.get("done"):
@@ -251,8 +257,13 @@ def _render_run(ctx, run):
         st.caption(f"（示範語音暫時無法產生：{type(e).__name__}）")
 
     nkey = f"jp_rec_n_{i}"
-    rec = st.audio_input("🎙️ 錄音（聽完示範再唸一次）", key=f"jp_rec_{run.get('rid', 0)}_{i}_{st.session_state.get(nkey, 0)}")
+    _rk = f"jp_rec_{run.get('rid', 0)}_{i}_{st.session_state.get(nkey, 0)}"
+    try:
+        rec = st.audio_input("🎙️ 錄音（聽完示範再唸一次）", key=_rk, sample_rate=16000)
+    except TypeError:
+        rec = st.audio_input("🎙️ 錄音（聽完示範再唸一次）", key=_rk)
     res = run["results"].get(i)
+    pending = None
     if rec is not None:
         b = rec.getvalue() if hasattr(rec, "getvalue") else b""
         sig = (len(b), hash(b[:2000]))
@@ -265,14 +276,17 @@ def _render_run(ctx, run):
             res = {"sig": sig, "heard": heard, "score": score, "ja": ja, "qid": _s(r.get("題目ID"))}
             run["results"][i] = res
             if score is not None:
-                _save_audio(ctx, _s(r.get("題目ID")), b)
-                _log(ctx, run, r, heard, score)
-    if st.session_state.get("jp_audio_err"):
-        st.caption("⚠️ " + st.session_state.pop("jp_audio_err"))
+                pending = (b, heard, score)
     if res:
         sc = res.get("score")
         (st.success if (sc or 0) >= 70 else st.warning)(f"{_grade(sc)}　{'' if sc is None else str(sc) + ' 分'}")
         st.caption(f"🤖 AI 聽到：{res.get('heard')}")
+    # V2.9.606：分數先顯示，再存錄音、寫紀錄
+    if pending:
+        _save_audio(ctx, _s(r.get("題目ID")), pending[0])
+        _log(ctx, run, r, pending[1], pending[2])
+    if st.session_state.get("jp_audio_err"):
+        st.caption("⚠️ " + st.session_state.pop("jp_audio_err"))
 
     with st.expander("📖 生字・文法・說明"):
         for lbl, col in (("🔤 生字", "生字"), ("📐 文法", "文法"), ("💡 說明", "說明")):
@@ -285,22 +299,22 @@ def _render_run(ctx, run):
     n1, n2, n3, n4 = st.columns(4)
     if n1.button("⬅️ 上一句", disabled=i == 0, use_container_width=True, key="jp_prev"):
         run["i"] = i - 1
-        st.rerun()
+        st.rerun(scope="fragment")
     if n2.button("🔁 重錄", disabled=not res, use_container_width=True, key="jp_redo"):
         st.session_state[nkey] = st.session_state.get(nkey, 0) + 1
         run["results"].pop(i, None)
-        st.rerun()
+        st.rerun(scope="fragment")
     if i + 1 < len(rows):
         if n3.button("下一句 ➡️", type="primary", use_container_width=True, key="jp_next"):
             run["i"] = i + 1
-            st.rerun()
+            st.rerun(scope="fragment")
     else:
         if n3.button("✅ 完成", type="primary", use_container_width=True, key="jp_finish"):
             run["done"] = True
-            st.rerun()
+            st.rerun(scope="fragment")
     if n4.button("🏁 結束", use_container_width=True, key="jp_quit"):
         run["done"] = True
-        st.rerun()
+        st.rerun(scope="fragment")
 
 
 def _log(ctx, run, r, heard, score):
