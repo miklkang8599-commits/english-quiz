@@ -137,7 +137,7 @@ def _mmss(sec):
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
-@st.cache_data(show_spinner=False, max_entries=800)
+@st.cache_data(show_spinner=False, max_entries=300, ttl=86400)  # V2.9.607：上限 800→300、1 天過期
 def _tts(text, speed):
     import openai
     cl = openai.OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
