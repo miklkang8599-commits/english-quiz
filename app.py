@@ -155,7 +155,8 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
-VERSION = "2.9.605"
+# V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
+VERSION = "2.9.607"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -180,6 +181,38 @@ def _qc_default(key, total):
 # ✅ 修復 1：set_page_config 必須是第一個 Streamlit 呼叫
 # ==============================================================================
 st.set_page_config(page_title=f"英文練習系統 V{VERSION}", layout="wide")
+
+# V2.9.607：記憶體監看（Streamlit 免費方案約 1GB，超過會被直接關掉、紀錄裡沒有錯誤訊息）
+def _mem_mb():
+    try:
+        with open("/proc/self/status") as _f:
+            for _ln in _f:
+                if _ln.startswith("VmRSS:"):
+                    return round(int(_ln.split()[1]) / 1024)
+    except Exception:
+        return None
+    return None
+
+def _mem_sessions():
+    try:
+        from streamlit.runtime import get_instance as _gi
+        return len(_gi()._session_mgr.list_active_sessions())
+    except Exception:
+        return None
+
+@st.cache_resource
+def _mem_state():
+    return {"last": 0.0}
+
+def _mem_log():
+    try:
+        import time as _tm
+        _s = _mem_state()
+        if _tm.time() - _s["last"] >= 300:
+            _s["last"] = _tm.time()
+            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
+    except Exception:
+        pass
 
 # V2.9.597：LINE 內建瀏覽器／小米瀏覽器常常拿不到麥克風 → 最上面提醒改用 Chrome
 _APP_URL = "https://english-quiz-qwpqeydstnnysd5dny8imx.streamlit.app/"
@@ -597,7 +630,7 @@ def _load_logs_cached():
     except:
         return pd.DataFrame()
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=120, max_entries=200)  # V2.9.607：加上限
 def _load_my_logs_cached(stu_name: str, ver: int = 0):
     """V2.9.549：只撈單一學生的 logs（任務列表、複習用），不再下載全班全部紀錄"""
     try:
@@ -982,6 +1015,10 @@ with st.sidebar:
     st.session_state['mcq_cols'] = 1 if "手機" in _device else 2
 
     st.caption(f"Ver {VERSION}")
+    if is_admin(st.session_state.get("group_id", "")):  # V2.9.607
+        st.caption(f"🧠 記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人")
+
+_mem_log()  # V2.9.607：最多每 5 分鐘寫一行 [MEM] 到伺服器紀錄
 
 # 作答版面：手機與電腦各一套
 _is_phone = st.session_state.get('mcq_cols', 2) == 1
@@ -1261,7 +1298,7 @@ def _drive_file_id(link):
         return m.group(1)
     return s if re.fullmatch(r"[A-Za-z0-9_-]{20,}", s) else ""
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, max_entries=100)  # V2.9.607：加上限
 def _load_drive_image(file_id):
     """下載閱讀題圖片（檔案需設為「知道連結的任何人都能檢視」），快取 1 小時"""
     try:
@@ -1297,7 +1334,7 @@ def load_reading_image_index():
     except Exception:
         return {}
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, max_entries=100)  # V2.9.607：加上限
 def _load_drive_image_by_id(file_id):
     """用服務帳號下載 Drive 圖片（檔案不必公開），快取 1 小時"""
     try:
@@ -7608,6 +7645,15 @@ if st.session_state.quiz_loaded:
                 f"vocab_ec_opts_{q_idx}"
             ]:
                 st.session_state.pop(k, None)
+        # V2.9.607：其他題目的語音（base64）也清掉，只留這一題和下一題（預先載入用），避免一節課下來越積越多
+        _keep_ix = {str(q_idx), str(q_idx + 1)}
+        for k in list(st.session_state.keys()):
+            for _pf in ("lp_audio_", "ls_tts_", "vocab_tts_f_", "vocab_tts_m_", "reorder_tts_f_", "reorder_tts_m_",
+                        "shadow_tts_f_", "shadow_tts_m_", "_replay_tts_"):
+                if k.startswith(_pf):
+                    if k[len(_pf):].split("_")[0] not in _keep_ix:
+                        st.session_state.pop(k, None)
+                    break
 
 
     # 快速答題模式：顯示對錯 1 秒後自動跳下一題（閱讀單句題例外：停下來看解析）
