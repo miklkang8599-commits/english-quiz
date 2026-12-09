@@ -559,7 +559,7 @@ def _stage_html(d, cards=None, tags=None, show_text=True, emo=None, active=None,
     return "".join(parts)
 
 
-@st.cache_data(show_spinner=False, max_entries=600)
+@st.cache_data(show_spinner=False, max_entries=300, ttl=86400)  # V2.9.607：上限 600→300、1 天過期
 def _tts(text, voice, speed):
     # 失敗會丟例外（不快取失敗結果），由 _play 接住
     import openai
