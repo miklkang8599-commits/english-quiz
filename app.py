@@ -155,8 +155,9 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.607"
+VERSION = "2.9.608"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -210,7 +211,14 @@ def _mem_log():
         _s = _mem_state()
         if _tm.time() - _s["last"] >= 300:
             _s["last"] = _tm.time()
-            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
+            _before = _mem_mb()
+            try:  # V2.9.608：把已釋放的記憶體還給系統（Linux glibc）
+                import gc as _gc, ctypes as _ct
+                _gc.collect()
+                _ct.CDLL("libc.so.6").malloc_trim(0)
+            except Exception:
+                pass
+            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
     except Exception:
         pass
 
@@ -266,8 +274,28 @@ st.session_state.setdefault('show_analysis', False)
 # 建立 GSheets 連線
 conn = st.connection("gsheets", type=GSheetsConnection)
 
-@st.cache_data(ttl=600)  # 靜態資料快取 10 分鐘（題庫/學生帳號不常變動）
-@st.cache_data(ttl=600)
+# V2.9.608：st.cache_data 每次呼叫都會「複製一份」給呼叫者 → 每位學生每次點擊都複製整個題庫，
+#           十幾人同時練習記憶體就衝破 1GB 被關掉。改用 st.cache_resource 全部共用一份，
+#           再回傳淺複製（pandas 3 copy-on-write：呼叫端加欄位或修改都不會影響共用的那份，幾乎不佔記憶體）。
+def _shallow(x):
+    if isinstance(x, pd.DataFrame):
+        return x.copy(deep=False)
+    if isinstance(x, tuple):
+        return tuple(_shallow(i) for i in x)
+    return x
+
+def _shared_cache(ttl, max_entries=None):
+    def _deco(fn):
+        _cached = st.cache_resource(ttl=ttl, max_entries=max_entries, show_spinner=False)(fn)
+        def _w(*a, **k):
+            return _shallow(_cached(*a, **k))
+        _w.clear = _cached.clear
+        _w.__name__ = fn.__name__
+        _w.__doc__ = fn.__doc__
+        return _w
+    return _deco
+
+@_shared_cache(ttl=600)  # 靜態資料快取 10 分鐘（題庫/學生帳號不常變動）
 def load_students_only():
     """只載入學生帳號（登入驗證用），速度快"""
     try:
@@ -275,7 +303,7 @@ def load_students_only():
     except:
         return pd.DataFrame()
 
-@st.cache_data(ttl=600)
+@_shared_cache(ttl=600)
 def load_core_data():
     """高優先級：重組 + 單選（答題最常用）"""
     try:
@@ -289,7 +317,7 @@ def load_core_data():
     df_s = load_students_only()
     return df_q, df_s, df_mcq
 
-@st.cache_data(ttl=600)
+@_shared_cache(ttl=600)
 def load_extended_data():
     """中優先級：朗讀 + 拼單字 + 閱讀單句"""
     try:
@@ -307,7 +335,7 @@ def load_extended_data():
         df_rm = pd.DataFrame()
     return df_r, df_v, df_rm
 
-@st.cache_data(ttl=600)
+@_shared_cache(ttl=600)
 def load_listening_data():
     """低優先級：聽力音標 + 聽力句子重組"""
     try:
@@ -587,7 +615,7 @@ def _to_en_assign(row: dict) -> dict:
 # ==============================================================================
 # 動態資料讀取（Supabase）- 移除快取，每次 rerun 直接讀最新
 # ==============================================================================
-@st.cache_data(ttl=30)
+@_shared_cache(ttl=30)
 def load_assignments():
     """只載入 assignments，ttl=30 秒"""
     try:
@@ -603,7 +631,7 @@ def load_assignments():
         st.session_state['_load_error'] = str(e)
         return pd.DataFrame()
 
-@st.cache_data(ttl=60)
+@_shared_cache(ttl=60)
 def _load_logs_cached():
     """logs 資料，60秒快取，只撈必要欄位"""
     try:
@@ -630,7 +658,7 @@ def _load_logs_cached():
     except:
         return pd.DataFrame()
 
-@st.cache_data(ttl=120, max_entries=200)  # V2.9.607：加上限
+@_shared_cache(ttl=120, max_entries=200)  # V2.9.607：加上限；V2.9.608：共用不複製
 def _load_my_logs_cached(stu_name: str, ver: int = 0):
     """V2.9.549：只撈單一學生的 logs（任務列表、複習用），不再下載全班全部紀錄"""
     try:
