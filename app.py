@@ -155,10 +155,11 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.610：老師側邊欄的記憶體顯示每 30 秒自動更新
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.609"
+VERSION = "2.9.610"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -1073,8 +1074,11 @@ with st.sidebar:
     st.session_state['mcq_cols'] = 1 if "手機" in _device else 2
 
     st.caption(f"Ver {VERSION}")
-    if is_admin(st.session_state.get("group_id", "")):  # V2.9.607
-        st.caption(f"🧠 記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人")
+    if is_admin(st.session_state.get("group_id", "")):  # V2.9.607；V2.9.610：每 30 秒自動更新
+        @st.fragment(run_every=30)
+        def _mem_badge():
+            st.caption(f"🧠 練習網站　記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人｜{get_now().strftime('%H:%M:%S')} 更新")
+        _mem_badge()
 
 _mem_log()  # V2.9.607：最多每 5 分鐘寫一行 [MEM] 到伺服器紀錄
 
