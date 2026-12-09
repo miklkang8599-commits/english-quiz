@@ -155,9 +155,10 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.608"
+VERSION = "2.9.609"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -283,6 +284,15 @@ def _shallow(x):
     if isinstance(x, tuple):
         return tuple(_shallow(i) for i in x)
     return x
+
+def _cap_ss_audio(key, keep=12):
+    """V2.9.609：複習頁的語音（base64）最多留最近 12 個，避免越翻越多"""
+    _o = st.session_state.setdefault("_rv_audio_order", [])
+    if key in _o:
+        _o.remove(key)
+    _o.append(key)
+    while len(_o) > keep:
+        st.session_state.pop(_o.pop(0), None)
 
 def _shared_cache(ttl, max_entries=None):
     def _deco(fn):
@@ -658,8 +668,28 @@ def _load_logs_cached():
     except:
         return pd.DataFrame()
 
-@_shared_cache(ttl=120, max_entries=200)  # V2.9.607：加上限；V2.9.608：共用不複製
+# V2.9.609：每位學生只留最新一份紀錄（原本每答一題 ver+1 就另存一份整份紀錄，兩分鐘內可累積上百份）
+@st.cache_resource
+def _my_logs_store():
+    import threading
+    return {"lock": threading.Lock(), "d": {}}
+
 def _load_my_logs_cached(stu_name: str, ver: int = 0):
+    import time as _tm
+    _s, _now = _my_logs_store(), _tm.time()
+    with _s["lock"]:
+        _e = _s["d"].get(stu_name)
+        if _e is not None and _e[0] == ver and _now - _e[1] < 120:
+            return _shallow(_e[2])
+    _df = _fetch_my_logs(stu_name)
+    with _s["lock"]:
+        if _df is not None:
+            _s["d"][stu_name] = (ver, _now, _df)
+        for _k in [k for k, v in _s["d"].items() if _now - v[1] > 600]:  # 10 分鐘沒用就丟掉
+            _s["d"].pop(_k, None)
+    return _shallow(_df)
+
+def _fetch_my_logs(stu_name: str):
     """V2.9.549：只撈單一學生的 logs（任務列表、複習用），不再下載全班全部紀錄"""
     try:
         sb   = get_supabase()
@@ -5691,7 +5721,7 @@ if not st.session_state.quiz_loaded:
                 df_rv = df_rv.sort_values('_rv_cnt', ascending=True).drop(columns=['_rv_cnt'])
 
             st.session_state['rv_items']        = df_rv.to_dict('records')
-            st.session_state['rv_my_logs']      = my_logs.to_dict('records') if not my_logs.empty else []
+            st.session_state['rv_my_logs']      = my_logs.reset_index(drop=True) if not my_logs.empty else []  # V2.9.609：存表格，不轉成一大串 dict
             st.session_state['rv_review_counts'] = review_counts
             st.session_state['rv_stats']        = {
                 'total':        total_count,
@@ -5827,6 +5857,7 @@ if not st.session_state.quiz_loaded:
                                             model=_model, voice=_voice, input=q_ans, speed=_speed
                                         ).content
                                         st.session_state[_data_key] = _b64rv.b64encode(_raw).decode()
+                                        _cap_ss_audio(_data_key)
                                     except Exception as _e:
                                         st.caption(f"🔇 {_label} 失敗：{_e}")
                             if st.session_state.get(_data_key):
@@ -5846,6 +5877,7 @@ if not st.session_state.quiz_loaded:
                                                 model=_model, voice=_voice, input=q_ans, speed=_speed
                                             ).content
                                             st.session_state[_data_key] = _b64rv.b64encode(_raw).decode()
+                                            _cap_ss_audio(_data_key)
                                         except Exception as _e:
                                             _col2.caption(f"🔇 失敗：{_e}")
                             if st.session_state.get(_data_key):
@@ -5874,6 +5906,7 @@ if not st.session_state.quiz_loaded:
                                 if _rv_r.status_code == 200:
                                     import base64 as _b64_rv_lp
                                     st.session_state[_rv_audio_data_key] = _b64_rv_lp.b64encode(_rv_r.content).decode()
+                                    _cap_ss_audio(_rv_audio_data_key)
                             except:
                                 pass
                         if st.session_state.get(_rv_audio_data_key):
