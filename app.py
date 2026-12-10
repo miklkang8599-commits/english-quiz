@@ -155,11 +155,12 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.611：記憶體——競賽結束／競賽結果只讀這次競賽題目的紀錄（原本每次下載全班全部紀錄）、背景每 15 秒把釋放的記憶體還給系統、限制記憶體分區數、記憶體突增時在伺服器紀錄寫下是哪些畫面
 # V2.9.610：老師側邊欄的記憶體顯示每 30 秒自動更新
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.610"
+VERSION = "2.9.611"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -184,6 +185,13 @@ def _qc_default(key, total):
 # ✅ 修復 1：set_page_config 必須是第一個 Streamlit 呼叫
 # ==============================================================================
 st.set_page_config(page_title=f"英文練習系統 V{VERSION}", layout="wide")
+
+# V2.9.611：glibc 預設每個執行緒各開一個記憶體分區，學生一多，釋放的記憶體散在各區還不回系統 → 最多 2 區
+try:
+    import ctypes as _ct_arena
+    _ct_arena.CDLL("libc.so.6").mallopt(-8, 2)  # M_ARENA_MAX = -8
+except Exception:
+    pass
 
 # V2.9.607：記憶體監看（Streamlit 免費方案約 1GB，超過會被直接關掉、紀錄裡沒有錯誤訊息）
 def _mem_mb():
@@ -223,6 +231,66 @@ def _mem_log():
             print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
     except Exception:
         pass
+
+# V2.9.611：記下最近每次畫面執行（誰、哪個模式、哪個任務、當下記憶體），記憶體突增時印出來找原因
+@st.cache_resource
+def _mem_runs():
+    import collections
+    return collections.deque(maxlen=60)
+
+def _mem_note_run():
+    try:
+        import time as _tm
+        _ss = st.session_state
+        _mem_runs().append((_tm.time(), str(_ss.get("user_name", "?"))[:4], str(_ss.get("view_mode", "")),
+                            str(_ss.get("current_task_name", "") or "")[:16],
+                            "答題中" if _ss.get("quiz_loaded") else "", _mem_mb()))
+    except Exception:
+        pass
+
+@st.cache_resource
+def _mem_watchdog():
+    """V2.9.611：背景每 15 秒看一次記憶體：超過 450MB 就把釋放的還給系統；突增 80MB 以上或超過 650MB 時寫紀錄"""
+    import threading, time as _tm, ctypes as _ct
+    try:
+        _libc = _ct.CDLL("libc.so.6")
+    except Exception:
+        _libc = None
+    _runs = _mem_runs()  # 在主執行緒先取好，背景執行緒不直接呼叫 Streamlit 快取
+    _clears = []
+    for _fn in ("_load_logs_cached", "_load_logs_for_qids"):
+        try:
+            _clears.append(globals()[_fn].clear)
+        except Exception:
+            pass
+    def _loop():
+        _prev, _last_print, _last_clear = (_mem_mb() or 0), 0.0, _tm.time()
+        while True:
+            _tm.sleep(15)
+            try:
+                _now = _tm.time()
+                if _now - _last_clear >= 180:  # 全班紀錄快取 3 分鐘清一次（不然下載過一次就一直留在記憶體）
+                    _last_clear = _now
+                    for _c in _clears:
+                        try:
+                            _c()
+                        except Exception:
+                            pass
+                _r = _mem_mb() or 0
+                if _r >= 450 and _libc is not None:
+                    _libc.malloc_trim(0)
+                _r2 = _mem_mb() or 0
+                if _r2 - _prev >= 80 or (_r2 >= 650 and _now - _last_print >= 60):
+                    _rs = [x for x in list(_runs) if _now - x[0] <= 45]
+                    _desc = "；".join(f"{x[1]}/{x[2]}/{x[3]}{x[4]}@{x[5]}" for x in _rs[-10:])
+                    print(f"[MEM] {get_now().strftime('%m-%d %H:%M:%S')} 突增/偏高 前次{_prev}→{_r}→整理後{_r2}MB "
+                          f"sessions={_mem_sessions()} 最近畫面：{_desc}", flush=True)
+                    _last_print = _now
+                _prev = _r2
+            except Exception:
+                pass
+    threading.Thread(target=_loop, daemon=True, name="mem-watchdog").start()
+    return True
 
 # V2.9.597：LINE 內建瀏覽器／小米瀏覽器常常拿不到麥克風 → 最上面提醒改用 Chrome
 _APP_URL = "https://english-quiz-qwpqeydstnnysd5dny8imx.streamlit.app/"
@@ -669,6 +737,38 @@ def _load_logs_cached():
     except:
         return pd.DataFrame()
 
+@_shared_cache(ttl=30, max_entries=20)
+def _load_logs_for_qids(qids_key: str, task_id: str = ""):
+    """V2.9.611：只讀這些題目（和這個任務編號）的作答紀錄，取代下載全班全部紀錄；失敗回傳 None"""
+    try:
+        sb    = get_supabase()
+        cols  = "created_at,name,group_id,question_id,result,student_answer,score,task_name"
+        qids  = [q for q in qids_key.split(",") if q]
+        rows  = []
+        def _pull(make_q):
+            page = 0
+            while True:
+                res = make_q().order("created_at", desc=False).range(page * 1000, (page + 1) * 1000 - 1).execute()
+                if not res.data:
+                    break
+                rows.extend(res.data)
+                if len(res.data) < 1000:
+                    break
+                page += 1
+        for i in range(0, len(qids), 80):
+            _chunk = qids[i:i + 80]
+            _pull(lambda: sb.table("logs").select(cols).in_("question_id", _chunk))
+        if task_id:
+            _pull(lambda: sb.table("logs").select(cols).eq("task_name", task_id))
+        if not rows:
+            return pd.DataFrame()
+        df = pd.DataFrame(rows)
+        if task_id:
+            df = df.drop_duplicates()
+        return _to_cn(df, LOGS_COLS)
+    except Exception:
+        return None
+
 # V2.9.609：每位學生只留最新一份紀錄（原本每答一題 ver+1 就另存一份整份紀錄，兩分鐘內可累積上百份）
 @st.cache_resource
 def _my_logs_store():
@@ -1081,6 +1181,11 @@ with st.sidebar:
         _mem_badge()
 
 _mem_log()  # V2.9.607：最多每 5 分鐘寫一行 [MEM] 到伺服器紀錄
+try:  # V2.9.611
+    _mem_watchdog()
+    _mem_note_run()
+except Exception:
+    pass
 
 # 作答版面：手機與電腦各一套
 _is_phone = st.session_state.get('mcq_cols', 2) == 1
@@ -4440,10 +4545,13 @@ CREATE TABLE IF NOT EXISTS students (
 
             _race_cache_key = f"_race_result_{_sel_race}"
             if _race_cache_key not in st.session_state:
-                _df_l_race = _get_df_l()
                 _race_row  = _df_a_rt[_df_a_rt['任務名稱'] == _sel_race].iloc[0]
                 _race_qids_str = str(_race_row.get('題目ID清單','') or '')
                 _race_qids = set(q.strip() for q in _race_qids_str.split(',') if q.strip() and q.strip() != 'nan')
+                # V2.9.611：只讀這場競賽題目的紀錄
+                _df_l_race = _load_logs_for_qids(",".join(sorted(_race_qids)), str(_race_row.get('任務編號','') or '')) if _race_qids else pd.DataFrame()
+                if _df_l_race is None:
+                    _df_l_race = _get_df_l()
                 _total_q   = len(_race_qids)
 
                 # 篩選此競賽的 logs
@@ -7874,7 +7982,11 @@ if st.session_state.quiz_loaded:
                 _race_elapsed = time.time() - (st.session_state.get('race_start_time') or time.time())
                 _race_min = int(_race_elapsed // 60)
                 _race_sec = int(_race_elapsed % 60)
-                _race_logs = _get_df_l()
+                # V2.9.611：只讀這場競賽題目的紀錄（原本每位學生結束都下載全班全部紀錄）
+                _race_logs = _load_logs_for_qids(",".join(sorted(set(
+                    str(q.get('題目ID', '')).strip() for q in st.session_state.get('quiz_list', []) if str(q.get('題目ID', '')).strip()))))
+                if _race_logs is None:
+                    _race_logs = _get_df_l()
                 _task_name = st.session_state.get('current_task_name', '')
                 _user      = st.session_state.user_name
                 _quiz_ids  = set(q.get('題目ID','') for q in st.session_state.get('quiz_list', []))
