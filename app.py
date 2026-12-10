@@ -155,6 +155,7 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.616：老師側邊欄記憶體下面列出在線人名（每 30 秒更新）
 # V2.9.615：記憶體（真正原因）——學生每開始一次任務就重新下載整個題庫，每位學生開著的分頁各抓著一份舊題庫，一節課累積幾十份 → 改成題目都在就直接用、題庫內容沒變就沿用同一份
 # V2.9.614：記憶體——明細加上「還留著的舊畫面執行」數量、表格真正不同的份數、是誰抓著它們
 # V2.9.613：記憶體——明細加上各快取大小、存活的表格數量；導師中心任務列表快取不再每次多存一份
@@ -164,7 +165,7 @@ except Exception as _e_jp0:
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.615"
+VERSION = "2.9.616"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -214,6 +215,25 @@ def _mem_sessions():
         return len(_gi()._session_mgr.list_active_sessions())
     except Exception:
         return None
+
+def _online_names():
+    """V2.9.616：在線的人（每個開著的分頁一個）；同一人開多個分頁顯示 ×N，還沒登入的另外計數"""
+    _names, _anon = {}, 0
+    try:
+        from streamlit.runtime import get_instance as _gi
+        for _si in list(_gi()._session_mgr.list_active_sessions()):
+            try:
+                _ss = _si.session.session_state
+                _n = str(_ss["user_name"]).strip() if "user_name" in _ss else ""
+            except Exception:
+                _n = ""
+            if _n:
+                _names[_n] = _names.get(_n, 0) + 1
+            else:
+                _anon += 1
+    except Exception:
+        pass
+    return _names, _anon
 
 @st.cache_resource
 def _mem_state():
@@ -1388,6 +1408,9 @@ with st.sidebar:
         @st.fragment(run_every=30)
         def _mem_badge():
             st.caption(f"🧠 練習網站　記憶體 {_mem_mb()} MB｜在線 {_mem_sessions()} 人｜{get_now().strftime('%H:%M:%S')} 更新")
+            _on, _anon = _online_names()  # V2.9.616
+            _lst = "、".join(f"{n}×{c}" if c > 1 else n for n, c in sorted(_on.items()))
+            st.caption(f"👥 在線 {len(_on)} 人：{_lst or '（無）'}" + (f"｜未登入 {_anon} 個分頁" if _anon else ""))
         _mem_badge()
 
 _mem_log()  # V2.9.607：最多每 5 分鐘寫一行 [MEM] 到伺服器紀錄
