@@ -155,12 +155,13 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.612：記憶體——每 5 分鐘在伺服器紀錄寫「每位學生佔多少、最大的是哪幾項、媒體檔多少」找出元兇
 # V2.9.611：記憶體——競賽結束／競賽結果只讀這次競賽題目的紀錄（原本每次下載全班全部紀錄）、背景每 15 秒把釋放的記憶體還給系統、限制記憶體分區數、記憶體突增時在伺服器紀錄寫下是哪些畫面
 # V2.9.610：老師側邊欄的記憶體顯示每 30 秒自動更新
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.611"
+VERSION = "2.9.612"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -290,6 +291,85 @@ def _mem_watchdog():
             except Exception:
                 pass
     threading.Thread(target=_loop, daemon=True, name="mem-watchdog").start()
+    return True
+
+def _mem_deep(o, _d=0, _seen=None):
+    """V2.9.612：估計一個物件（含裡面的東西）佔多少 bytes"""
+    import sys
+    if _seen is None:
+        _seen = set()
+    if id(o) in _seen:
+        return 0
+    _seen.add(id(o))
+    try:
+        if isinstance(o, pd.DataFrame):
+            return int(o.memory_usage(deep=True).sum())
+        if isinstance(o, pd.Series):
+            return int(o.memory_usage(deep=True))
+        _s = sys.getsizeof(o)
+        if _d >= 5:
+            return _s
+        if isinstance(o, dict):
+            return _s + sum(_mem_deep(k, _d + 1, _seen) + _mem_deep(v, _d + 1, _seen) for k, v in list(o.items()))
+        if isinstance(o, (list, tuple, set, frozenset)):
+            return _s + sum(_mem_deep(x, _d + 1, _seen) for x in list(o))
+        return _s
+    except Exception:
+        return 0
+
+def _mem_breakdown(_mls):
+    """V2.9.612：每位在線的人 session 佔多少、前三大項；媒體檔、個人紀錄快取"""
+    _out = []
+    _MB = 1048576
+    try:
+        from streamlit.runtime import get_instance as _gi
+        _rt = _gi()
+        _sess = []
+        for _si in list(_rt._session_mgr.list_active_sessions()):
+            try:
+                _d = dict(_si.session.session_state.filtered_state)
+                _sz = sorted(((k, _mem_deep(v)) for k, v in _d.items()), key=lambda x: -x[1])
+                _sess.append((sum(s for _, s in _sz), str(_d.get("user_name", "?"))[:4], len(_d), _sz[:3]))
+            except Exception:
+                pass
+        _sess.sort(key=lambda x: -x[0])
+        _out.append(f"狀態合計{sum(x[0] for x in _sess) // _MB}MB/{len(_sess)}人")
+        _out.append("；".join(f"{n}:{t // _MB}MB/{c}項({','.join(f'{k}={s // 1024}K' for k, s in top)})"
+                             for t, n, c, top in _sess[:8]))
+        try:
+            _fs = _rt.media_file_mgr._storage._files_by_id
+            _out.append(f"媒體檔{sum(len(getattr(f, 'content', b'') or b'') for f in list(_fs.values())) // _MB}MB/{len(_fs)}個")
+        except Exception:
+            pass
+        try:
+            _out.append(f"訊息快取{len(_rt._message_cache._entries)}個")
+        except Exception:
+            pass
+        try:
+            _ent = list(_mls["d"].values())
+            _out.append(f"個人紀錄快取{sum(_mem_deep(e[2]) for e in _ent) // _MB}MB/{len(_ent)}人")
+        except Exception:
+            pass
+    except Exception as _e:
+        _out.append(f"明細失敗:{_e}")
+    return " ".join(_out)
+
+@st.cache_resource
+def _mem_detail_watch():
+    """V2.9.612：記憶體 600MB 以上時，每 5 分鐘寫一行明細"""
+    import threading, time as _tm
+    _mls = _my_logs_store()
+    def _loop():
+        _wait = 60  # 第一次 1 分鐘後就寫，之後每 5 分鐘
+        while True:
+            _tm.sleep(_wait)
+            _wait = 300
+            try:
+                if (_mem_mb() or 0) >= 600:
+                    print(f"[MEM明細] {get_now().strftime('%m-%d %H:%M')} rss={_mem_mb()}MB {_mem_breakdown(_mls)}", flush=True)
+            except Exception:
+                pass
+    threading.Thread(target=_loop, daemon=True, name="mem-detail").start()
     return True
 
 # V2.9.597：LINE 內建瀏覽器／小米瀏覽器常常拿不到麥克風 → 最上面提醒改用 Chrome
@@ -1183,6 +1263,7 @@ with st.sidebar:
 _mem_log()  # V2.9.607：最多每 5 分鐘寫一行 [MEM] 到伺服器紀錄
 try:  # V2.9.611
     _mem_watchdog()
+    _mem_detail_watch()  # V2.9.612
     _mem_note_run()
 except Exception:
     pass
