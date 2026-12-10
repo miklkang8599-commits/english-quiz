@@ -155,13 +155,14 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.613：記憶體——明細加上各快取大小、存活的表格數量；導師中心任務列表快取不再每次多存一份
 # V2.9.612：記憶體——每 5 分鐘在伺服器紀錄寫「每位學生佔多少、最大的是哪幾項、媒體檔多少」找出元兇
 # V2.9.611：記憶體——競賽結束／競賽結果只讀這次競賽題目的紀錄（原本每次下載全班全部紀錄）、背景每 15 秒把釋放的記憶體還給系統、限制記憶體分區數、記憶體突增時在伺服器紀錄寫下是哪些畫面
 # V2.9.610：老師側邊欄的記憶體顯示每 30 秒自動更新
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.612"
+VERSION = "2.9.613"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -350,13 +351,41 @@ def _mem_breakdown(_mls):
             _out.append(f"個人紀錄快取{sum(_mem_deep(e[2]) for e in _ent) // _MB}MB/{len(_ent)}人")
         except Exception:
             pass
+        # V2.9.613：各快取大小（Streamlit 自己的統計）
+        try:
+            _agg = {}
+            for _cs in list(_rt.stats_mgr.get_stats()):
+                _nm = f"{getattr(_cs, 'category_name', '?')}:{getattr(_cs, 'cache_name', '')}".replace("st_", "")
+                _agg[_nm] = _agg.get(_nm, 0) + int(getattr(_cs, 'byte_length', 0) or 0)
+            _top = sorted(_agg.items(), key=lambda x: -x[1])[:8]
+            _out.append("快取：" + ",".join(f"{k.split('.')[-1][:28]}={v // _MB}MB" for k, v in _top))
+        except Exception as _e2:
+            _out.append(f"快取統計失敗:{type(_e2).__name__}")
+        # V2.9.613：目前還活著的 DataFrame 數量與大小（看有沒有沒被釋放的表格）
+        try:
+            import gc as _gc
+            _n, _b, _big = 0, 0, []
+            for _o in _gc.get_objects():
+                if type(_o) is pd.DataFrame:
+                    _n += 1
+                    try:
+                        _sz = int(_o.memory_usage(deep=False).sum())
+                    except Exception:
+                        _sz = 0
+                    _b += _sz
+                    _big.append((_sz, len(_o), len(_o.columns)))
+            _big.sort(reverse=True)
+            _out.append(f"表格{_n}個/{_b // _MB}MB(最大:{','.join(f'{r}x{c}' for _, r, c in _big[:5])})")
+            _out.append(f"物件{len(_gc.get_objects())}個")
+        except Exception:
+            pass
     except Exception as _e:
         _out.append(f"明細失敗:{_e}")
     return " ".join(_out)
 
 @st.cache_resource
 def _mem_detail_watch():
-    """V2.9.612：記憶體 600MB 以上時，每 5 分鐘寫一行明細"""
+    """V2.9.612：記憶體 600MB 以上時，每 5 分鐘寫一行明細（V2.9.613：改了內容要重開執行緒）"""
     import threading, time as _tm
     _mls = _my_logs_store()
     def _loop():
@@ -3363,6 +3392,8 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                 return clean.split('-')[0].strip() or '未知'
             if not df_a2.empty:
                 df_a2['_teacher'] = df_a2['任務名稱'].apply(_get_teacher)
+            for _k_old in [k for k in list(st.session_state.keys()) if str(k).startswith('_df_a2_processed_')]:
+                st.session_state.pop(_k_old, None)  # V2.9.613：舊的先清掉（id 每次重跑都不同，原本會越存越多份）
             st.session_state[_a2_cache_key] = df_a2
             st.session_state['_a2_cache_stale'] = False
         else:
