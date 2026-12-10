@@ -155,6 +155,7 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.615：記憶體（真正原因）——學生每開始一次任務就重新下載整個題庫，每位學生開著的分頁各抓著一份舊題庫，一節課累積幾十份 → 改成題目都在就直接用、題庫內容沒變就沿用同一份
 # V2.9.614：記憶體——明細加上「還留著的舊畫面執行」數量、表格真正不同的份數、是誰抓著它們
 # V2.9.613：記憶體——明細加上各快取大小、存活的表格數量；導師中心任務列表快取不再每次多存一份
 # V2.9.612：記憶體——每 5 分鐘在伺服器紀錄寫「每位學生佔多少、最大的是哪幾項、媒體檔多少」找出元兇
@@ -163,7 +164,7 @@ except Exception as _e_jp0:
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.614"
+VERSION = "2.9.615"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -509,9 +510,42 @@ def _cap_ss_audio(key, keep=12):
     while len(_o) > keep:
         st.session_state.pop(_o.pop(0), None)
 
-def _shared_cache(ttl, max_entries=None):
+@st.cache_resource
+def _reuse_store():
+    import threading
+    return {"lock": threading.Lock(), "d": {}, "t": 0.0}
+
+def _df_same(a, b):
+    try:
+        return (isinstance(a, pd.DataFrame) and isinstance(b, pd.DataFrame) and a.shape == b.shape
+                and list(a.columns) == list(b.columns) and a.equals(b))
+    except Exception:
+        return False
+
+def _reuse_if_same(name, new):
+    """V2.9.615：重新讀進來的題庫和上一份一模一樣，就繼續用上一份（不然每讀一次就多一份留在記憶體）"""
+    _s = _reuse_store()
+    with _s["lock"]:
+        _old = _s["d"].get(name)
+        if isinstance(new, tuple) and isinstance(_old, tuple) and len(new) == len(_old):
+            _out = tuple(o if _df_same(o, n) else n for o, n in zip(_old, new))
+        elif _df_same(_old, new):
+            _out = _old
+        else:
+            _out = new
+        _s["d"][name] = _out
+        return _out
+
+def _shared_cache(ttl, max_entries=None, reuse=False):
     def _deco(fn):
-        _cached = st.cache_resource(ttl=ttl, max_entries=max_entries, show_spinner=False)(fn)
+        if reuse:  # V2.9.615
+            import functools
+            @functools.wraps(fn)
+            def _fn_reuse(*a, **k):
+                return _reuse_if_same(fn.__qualname__ + repr(a) + repr(sorted(k.items())), fn(*a, **k))
+            _cached = st.cache_resource(ttl=ttl, max_entries=max_entries, show_spinner=False)(_fn_reuse)
+        else:
+            _cached = st.cache_resource(ttl=ttl, max_entries=max_entries, show_spinner=False)(fn)
         def _w(*a, **k):
             return _shallow(_cached(*a, **k))
         _w.clear = _cached.clear
@@ -520,7 +554,7 @@ def _shared_cache(ttl, max_entries=None):
         return _w
     return _deco
 
-@_shared_cache(ttl=600)  # 靜態資料快取 10 分鐘（題庫/學生帳號不常變動）
+@_shared_cache(ttl=600, reuse=True)  # 靜態資料快取 10 分鐘（題庫/學生帳號不常變動）
 def load_students_only():
     """只載入學生帳號（登入驗證用），速度快"""
     try:
@@ -528,7 +562,7 @@ def load_students_only():
     except:
         return pd.DataFrame()
 
-@_shared_cache(ttl=600)
+@_shared_cache(ttl=600, reuse=True)
 def load_core_data():
     """高優先級：重組 + 單選（答題最常用）"""
     try:
@@ -542,7 +576,7 @@ def load_core_data():
     df_s = load_students_only()
     return df_q, df_s, df_mcq
 
-@_shared_cache(ttl=600)
+@_shared_cache(ttl=600, reuse=True)
 def load_extended_data():
     """中優先級：朗讀 + 拼單字 + 閱讀單句"""
     try:
@@ -560,7 +594,7 @@ def load_extended_data():
         df_rm = pd.DataFrame()
     return df_r, df_v, df_rm
 
-@_shared_cache(ttl=600)
+@_shared_cache(ttl=600, reuse=True)
 def load_listening_data():
     """低優先級：聽力音標 + 聽力句子重組"""
     try:
@@ -574,6 +608,36 @@ def load_listening_data():
     except:
         df_ls = pd.DataFrame()
     return df_lp, df_ls
+
+def _bank_ids(df):
+    """V2.9.615：題庫每題的題目ID（版本_年度_冊編號_單元_課編號_句編號）"""
+    try:
+        _cols = ['版本', '年度', '冊編號', '單元', '課編號', '句編號']
+        if df is None or df.empty or not all(c in df.columns for c in _cols):
+            return set()
+        _s = df[_cols[0]].astype(str)
+        for _c in _cols[1:]:
+            _s = _s + '_' + df[_c].astype(str)
+        return set(_s)
+    except Exception:
+        return set()
+
+def _core_for_ids(ids=None):
+    """V2.9.615：任務的題目都在目前題庫裡就直接用；有找不到的題目才重新讀一次題庫（最多每 5 分鐘一次）"""
+    df_q, df_s, df_mcq = load_core_data()
+    try:
+        import time as _tm
+        _need = {str(i).strip() for i in (ids or [])
+                 if str(i).strip() and not str(i).strip().startswith(('V_', 'R_', 'RM_', 'LP_', 'LS_'))}
+        if _need and not _need <= (_bank_ids(df_q) | _bank_ids(df_mcq)):
+            _s = _reuse_store()
+            if _tm.time() - _s.get("t", 0.0) >= 300:
+                _s["t"] = _tm.time()
+                load_core_data.clear()
+                df_q, df_s, df_mcq = load_core_data()
+    except Exception:
+        pass
+    return df_q, df_s, df_mcq
 
 def load_static_data():
     """整合全部（相容舊版呼叫）"""
@@ -3919,8 +3983,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                                 st.markdown("**🖨️ 下載 PDF**")
         
                                 def _get_task_questions(qids):
-                                    load_core_data.clear()  # 強制清除快取，確保載入當前任務資料
-                                    df_q, df_s, df_mcq = load_core_data()
+                                    df_q, df_s, df_mcq = _core_for_ids(qids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                     df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
                                     df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
                                     df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
@@ -5518,8 +5581,7 @@ if not st.session_state.quiz_loaded:
                                           st.rerun()
   
                               elif is_mixed_task:
-                                  load_core_data.clear()  # 強制清除快取，確保載入當前任務資料
-                                  df_q, df_s, df_mcq = load_core_data()
+                                  df_q, df_s, df_mcq = _core_for_ids(pending_ids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                   df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
                                   df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
                                   df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
@@ -5619,8 +5681,7 @@ if not st.session_state.quiz_loaded:
   
                               elif (can_preload or q_ids_all) and pending_ids:
                                   # 直接從 df_q 取出未完成題目載入（優先用題目ID清單）
-                                load_core_data.clear()  # 強制清除快取，確保載入當前任務資料
-                                df_q, df_s, df_mcq = load_core_data()
+                                df_q, df_s, df_mcq = _core_for_ids(pending_ids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                 df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
                                 df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
                                 df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
