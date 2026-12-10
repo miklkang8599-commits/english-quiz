@@ -155,6 +155,7 @@ except Exception as _e_jp0:
     jpp = None
 
 # V2.9.605：拆字母／螢幕鍵盤改用 st.fragment + on_click，點一個字母只重畫字母區（原本每點一下整頁重跑兩次，很慢）
+# V2.9.614：記憶體——明細加上「還留著的舊畫面執行」數量、表格真正不同的份數、是誰抓著它們
 # V2.9.613：記憶體——明細加上各快取大小、存活的表格數量；導師中心任務列表快取不再每次多存一份
 # V2.9.612：記憶體——每 5 分鐘在伺服器紀錄寫「每位學生佔多少、最大的是哪幾項、媒體檔多少」找出元兇
 # V2.9.611：記憶體——競賽結束／競賽結果只讀這次競賽題目的紀錄（原本每次下載全班全部紀錄）、背景每 15 秒把釋放的記憶體還給系統、限制記憶體分區數、記憶體突增時在伺服器紀錄寫下是哪些畫面
@@ -162,7 +163,7 @@ except Exception as _e_jp0:
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.613"
+VERSION = "2.9.614"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -379,13 +380,49 @@ def _mem_breakdown(_mls):
             _out.append(f"物件{len(_gc.get_objects())}個")
         except Exception:
             pass
+        # V2.9.614：還活著的「整頁執行」命名空間（每次畫面執行一份；理論上只該留幾份）
+        try:
+            import gc as _gc, collections as _col
+            _objs = _gc.get_objects()
+            _ns = [o for o in _objs if type(o) is dict and "VERSION" in o and "_mem_breakdown" in o and "df_mcq" in o]
+            _out.append(f"舊執行{len(_ns)}份")
+            # 真正不同的表格份數（用第一欄的底層記憶體判斷）
+            _roots = _col.Counter()
+            _shape = {}
+            for o in _objs:
+                if type(o) is pd.DataFrame and len(o) >= 1000:
+                    try:
+                        _a = o._mgr.arrays[0]
+                        _a = getattr(_a, "_ndarray", None) if getattr(_a, "_ndarray", None) is not None else getattr(_a, "_pa_array", _a)
+                        while getattr(_a, "base", None) is not None:
+                            _a = _a.base
+                        _roots[id(_a)] += 1
+                        _shape[id(_a)] = f"{len(o)}x{len(o.columns)}"
+                    except Exception:
+                        pass
+            _out.append(f"大表格真正{len(_roots)}份(" + ",".join(f"{_shape[k]}共用{v}" for k, v in _roots.most_common(6)) + ")")
+            # 抓著命名空間的是什麼
+            if _ns:
+                _rt_types = _col.Counter()
+                for _d in _ns[:30]:
+                    for _r in _gc.get_referrers(_d):
+                        if _r is _objs or _r is _ns:
+                            continue
+                        _t = type(_r).__name__
+                        if _t == "function":
+                            _t = "fn:" + getattr(_r, "__name__", "?")
+                        _rt_types[_t] += 1
+                _out.append("抓著舊執行：" + ",".join(f"{k}={v}" for k, v in _rt_types.most_common(10)))
+            del _objs, _ns
+        except Exception as _e3:
+            _out.append(f"命名空間統計失敗:{type(_e3).__name__}")
     except Exception as _e:
         _out.append(f"明細失敗:{_e}")
     return " ".join(_out)
 
 @st.cache_resource
 def _mem_detail_watch():
-    """V2.9.612：記憶體 600MB 以上時，每 5 分鐘寫一行明細（V2.9.613：改了內容要重開執行緒）"""
+    """V2.9.612：記憶體 600MB 以上時，每 5 分鐘寫一行明細（V2.9.614：改了內容要重開執行緒）"""
     import threading, time as _tm
     _mls = _my_logs_store()
     def _loop():
