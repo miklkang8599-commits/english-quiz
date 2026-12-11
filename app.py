@@ -166,7 +166,8 @@ except Exception as _e_jp0:
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
 # V2.9.617：記憶體明細（掃全部物件）只在沒人在線時寫——有人在線時跑會讓所有人卡住幾十秒
-VERSION = "2.9.617"
+# V2.9.618：舊執行（已被同分頁新執行取代、或分頁已關）裡的表格每分鐘清掉，舊版題庫不再一直留在記憶體
+VERSION = "2.9.618"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -236,6 +237,76 @@ def _online_names():
         pass
     return _names, _anon
 
+# V2.9.618：每次整頁執行的命名空間（globals）登記到所屬分頁；分頁有了更新的執行或已經關掉，
+#            就把舊那份裡的表格拿掉（題庫改過後，舊版題庫原本一直被舊執行抓著，記憶體越積越多）
+@st.cache_resource
+def _ns_registry():
+    import threading
+    return {"lock": threading.Lock(), "by_sid": {}, "scrubbed": 0}
+
+def _ns_track():
+    try:
+        try:
+            from streamlit.runtime.scriptrunner import get_script_run_ctx as _grc
+        except Exception:
+            from streamlit.runtime.scriptrunner_utils.script_run_context import get_script_run_ctx as _grc
+        _sid = getattr(_grc(), "session_id", None)
+        if not _sid:
+            return
+        _g = globals()
+        _r = _ns_registry()
+        with _r["lock"]:
+            _l = _r["by_sid"].setdefault(_sid, [])
+            if not any(x is _g for x in _l):
+                _l.append(_g)
+    except Exception:
+        pass
+
+def _ns_has_df(v):
+    try:
+        if isinstance(v, (pd.DataFrame, pd.Series)):
+            return True
+        if isinstance(v, (tuple, list)):
+            return any(isinstance(x, (pd.DataFrame, pd.Series)) for x in v[:30])
+        if isinstance(v, dict):
+            return any(isinstance(x, (pd.DataFrame, pd.Series)) for x in list(v.values())[:60])
+    except Exception:
+        pass
+    return False
+
+def _ns_sweep():
+    """背景執行緒每分鐘呼叫：分頁已有更新執行的舊命名空間、已關掉分頁的命名空間 → 拿掉裡面的表格"""
+    from streamlit.runtime import get_instance as _gi
+    _mgr = _gi()._session_mgr
+    _ls = getattr(_mgr, "list_sessions", None) or _mgr.list_active_sessions
+    _alive = {s.session.id for s in list(_ls())}
+    _r = _ns_registry()
+    _old = []
+    with _r["lock"]:
+        for _sid, _l in list(_r["by_sid"].items()):
+            if _sid in _alive:
+                _old += _l[:-1]
+                _r["by_sid"][_sid] = _l[-1:]
+            else:
+                _old += _l
+                del _r["by_sid"][_sid]
+        _keep = {id(x) for _l in _r["by_sid"].values() for x in _l}
+    for _ns in _old:
+        if id(_ns) in _keep:
+            continue
+        for _k in [k for k, v in list(_ns.items()) if not str(k).startswith("__") and _ns_has_df(v)]:
+            _ns.pop(_k, None)
+        _r["scrubbed"] += 1
+
+def _ns_stats():
+    try:
+        _r = _ns_registry()
+        return f"舊執行已清{_r['scrubbed']}份/追蹤{sum(len(l) for l in list(_r['by_sid'].values()))}份"
+    except Exception:
+        return ""
+
+_ns_track()  # V2.9.618
+
 @st.cache_resource
 def _mem_state():
     return {"last": 0.0}
@@ -253,7 +324,7 @@ def _mem_log():
                 _ct.CDLL("libc.so.6").malloc_trim(0)
             except Exception:
                 pass
-            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()}", flush=True)
+            print(f"[MEM] {get_now().strftime('%m-%d %H:%M')} rss={_before}MB→{_mem_mb()}MB sessions={_mem_sessions()} {_ns_stats()}", flush=True)
     except Exception:
         pass
 
@@ -290,10 +361,17 @@ def _mem_watchdog():
             pass
     def _loop():
         _prev, _last_print, _last_clear = (_mem_mb() or 0), 0.0, _tm.time()
+        _last_sweep = _tm.time()
         while True:
             _tm.sleep(15)
             try:
                 _now = _tm.time()
+                if _now - _last_sweep >= 60:  # V2.9.618
+                    _last_sweep = _now
+                    try:
+                        _ns_sweep()
+                    except Exception:
+                        pass
                 if _now - _last_clear >= 180:  # 全班紀錄快取 3 分鐘清一次（不然下載過一次就一直留在記憶體）
                     _last_clear = _now
                     for _c in _clears:
