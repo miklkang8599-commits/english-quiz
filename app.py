@@ -167,7 +167,8 @@ except Exception as _e_jp0:
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
 # V2.9.617：記憶體明細（掃全部物件）只在沒人在線時寫——有人在線時跑會讓所有人卡住幾十秒
 # V2.9.618：舊執行（已被同分頁新執行取代、或分頁已關）裡的表格每分鐘清掉，舊版題庫不再一直留在記憶體
-VERSION = "2.9.618"
+# V2.9.619：閱讀題每篇第 1 小題限時放寬到 300 秒（要先讀完整篇文章；沒有題組的題目也算第 1 題），其他小題維持 180 秒
+VERSION = "2.9.619"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -930,6 +931,7 @@ def _task_time_limits(task_key) -> tuple:
     return (mc, rm)
 
 RM_Q_LIMIT = 180   # V2.9.598：閱讀題每一小題限時（秒）
+RM_Q_FIRST_LIMIT = 300   # V2.9.619：每篇第 1 小題（要先讀完整篇）
 VT_Q_LIMIT = 120   # V2.9.599：拼單字-單字重組每題限時（秒）
 
 def _qt_timer(scope: str, limit: int, label: str = "剩餘時間") -> bool:
@@ -6961,9 +6963,11 @@ if st.session_state.quiz_loaded:
             _log_timeout(q, _rm_lim)
             st.rerun()
 
-        # V2.9.598：每一小題限時 180 秒（競賽模式除外）
-        _rq_lim = 0 if _race_mode else RM_Q_LIMIT
-        if _rq_lim and not st.session_state.get('show_analysis') and _qt_timer(f"rq|{st.session_state.q_idx}", _rq_lim, "本題剩餘時間"):
+        # V2.9.598：每一小題限時 180 秒（競賽模式除外）；V2.9.619：每篇第 1 小題 300 秒
+        _rq_first = (not rm_group) or _grp_pos == 1
+        _rq_lim = 0 if _race_mode else (RM_Q_FIRST_LIMIT if _rq_first else RM_Q_LIMIT)
+        if _rq_lim and not st.session_state.get('show_analysis') and _qt_timer(
+                f"rq|{st.session_state.q_idx}", _rq_lim, "本題剩餘時間（含讀文章）" if _rq_first else "本題剩餘時間"):
             st.session_state.update({
                 "current_res": f"⏰ 本題時間到（{_rq_lim} 秒）！正確答案：{rm_correct}",
                 "show_analysis": True,
