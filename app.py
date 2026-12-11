@@ -165,7 +165,8 @@ except Exception as _e_jp0:
 # V2.9.609：記憶體——每位學生的作答紀錄只保留最新一份（原本每答一題就多存一份）、複習頁紀錄改用表格存、複習語音最多留 12 個
 # V2.9.608：記憶體——題庫、任務、紀錄改成全部學生共用一份（原本每次點擊都複製一份整個題庫給每位學生），並定期把釋放的記憶體還給系統
 # V2.9.607：記憶體——每 5 分鐘在伺服器紀錄寫記憶體用量和在線人數（老師側邊欄也顯示）、換題時清掉其他題目的語音、快取加數量上限
-VERSION = "2.9.616"
+# V2.9.617：記憶體明細（掃全部物件）只在沒人在線時寫——有人在線時跑會讓所有人卡住幾十秒
+VERSION = "2.9.617"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -452,7 +453,7 @@ def _mem_detail_watch():
             _tm.sleep(_wait)
             _wait = 300
             try:
-                if (_mem_mb() or 0) >= 600:
+                if (_mem_mb() or 0) >= 600 and _mem_sessions() == 0:  # V2.9.617
                     print(f"[MEM明細] {get_now().strftime('%m-%d %H:%M')} rss={_mem_mb()}MB {_mem_breakdown(_mls)}", flush=True)
             except Exception:
                 pass
