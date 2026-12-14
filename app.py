@@ -173,7 +173,8 @@ except Exception as _e_jp0:
 # V2.9.622：限時倒數改在瀏覽器裡跑，不再每秒在伺服器重跑（學生按 Enter 碰到重跑時答案被吃掉、輸入格不見）
 # V2.9.623：快速答題／英選中答完後，等自動跳題的那一秒先顯示「➡️ 下一題」按鈕（萬一沒有自動跳題，學生可以自己按）
 # V2.9.624：單字、文法（單選）任務題目順序打亂（每次開始換順序；接續上一次作答會還原同一個順序）
-VERSION = "2.9.624"
+# V2.9.625：文法單選題目也打亂順序（V2.9.624 把題型 mcq 當成別的題型，沒有打亂）
+VERSION = "2.9.625"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -1215,17 +1216,21 @@ def _last_task_attempt(stu_name, task_key):
     return "", ""
 
 def _qord_ok(r) -> bool:
-    """V2.9.624：這一題要不要參加打亂順序（只有單字、文法單選）"""
-    t = str(r.get("_type", "") or "")
-    if t == "vocab":
+    """V2.9.624：這一題要不要參加打亂順序（只有單字、文法單選）
+    V2.9.625：空白欄位可能是 NaN（合併不同題庫時產生），當成空白看"""
+    def _sv(x):
+        s = "" if x is None else str(x).strip()
+        return "" if s.lower() in ("nan", "none", "nat") else s
+    t = _sv(r.get("_type"))
+    if t in ("vocab", "mcq"):
         return True
-    if t:
+    if t in ("reading", "reading_mcq", "listen_phon", "listen_sent"):
         return False
-    if "朗讀" in str(r.get("單元", "")):
+    if "朗讀" in _sv(r.get("單元")):
         return False
-    return (bool(str(r.get("單選答案") or "").strip())
-            or any(str(r.get(f"選項{o}") or "").strip() for o in "ABCD")
-            or "單選" in str(r.get("單元", "")))
+    return (bool(_sv(r.get("單選答案")))
+            or any(_sv(r.get(f"選項{o}")) for o in "ABCD")
+            or "單選" in _sv(r.get("單元")))
 
 def _qord_shuffle():
     """V2.9.624：單字、文法（單選）任務每次開始時把題目順序打亂。
