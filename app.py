@@ -172,7 +172,8 @@ except Exception as _e_jp0:
 # V2.9.621：登入頁加大標題「✏️ 英文練習系統」和說明（學生常和學習報告搞混），登入框標題改成「練習系統登入」
 # V2.9.622：限時倒數改在瀏覽器裡跑，不再每秒在伺服器重跑（學生按 Enter 碰到重跑時答案被吃掉、輸入格不見）
 # V2.9.623：快速答題／英選中答完後，等自動跳題的那一秒先顯示「➡️ 下一題」按鈕（萬一沒有自動跳題，學生可以自己按）
-VERSION = "2.9.623"
+# V2.9.624：單字、文法（單選）任務題目順序打亂（每次開始換順序；接續上一次作答會還原同一個順序）
+VERSION = "2.9.624"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -1198,6 +1199,59 @@ def _last_task_qid(stu_name, task_key) -> str:
         return str(d.iloc[-1]['題目ID'])
     except Exception:
         return ""
+
+def _last_task_attempt(stu_name, task_key):
+    """V2.9.624：(最後作答題目ID, 那一次作答的 session_start)；接續上一次作答時用來還原同一個打亂順序"""
+    try:
+        res = get_supabase().table("logs").select("question_id,result,session_start") \
+            .eq("name", stu_name).eq("task_name", str(task_key)) \
+            .order("created_at", desc=True).limit(20).execute()
+        for r in (res.data or []):
+            if "📖" in str(r.get("result") or ""):
+                continue
+            return str(r.get("question_id") or ""), str(r.get("session_start") or "")
+    except Exception:
+        pass
+    return "", ""
+
+def _qord_ok(r) -> bool:
+    """V2.9.624：這一題要不要參加打亂順序（只有單字、文法單選）"""
+    t = str(r.get("_type", "") or "")
+    if t == "vocab":
+        return True
+    if t:
+        return False
+    if "朗讀" in str(r.get("單元", "")):
+        return False
+    return (bool(str(r.get("單選答案") or "").strip())
+            or any(str(r.get(f"選項{o}") or "").strip() for o in "ABCD")
+            or "單選" in str(r.get("單元", "")))
+
+def _qord_shuffle():
+    """V2.9.624：單字、文法（單選）任務每次開始時把題目順序打亂。
+    種子＝學生＋任務＋這次開始時間：重新開始就換一個順序；「接續上一次作答」用上一次的開始時間，
+    排出和上一次一模一樣的順序，接續位置才會對。從第 N 題開始時，只打亂第 N 題以後的題目。"""
+    import random as _rnd_o, re as _re_o
+    _ss = st.session_state
+    _ql = _ss.get("quiz_list")
+    if not _ql:
+        return
+    _sig = (id(_ql), tuple(str(r.get("題目ID", "")) for r in _ql))
+    if _ss.get("_qord_sig") == _sig:
+        return
+    _rs = str(_ss.pop("_resume_seed_start", "") or "")
+    # 只在剛載入、還沒作答時打亂（更新程式當下正在作答的學生不會被打亂）
+    if int(_ss.get("answered_count", 0) or 0) == 0 and all(_qord_ok(r) for r in _ql):
+        _d = _re_o.sub(r"\D", "", _rs)
+        if len(_d) >= 14:   # 接續作答記在上一次的同一次作答裡，下次接續還是同一個順序
+            _ss["_ps_start"] = f"{_d[0:4]}-{_d[4:6]}-{_d[6:8]} {_d[8:10]}:{_d[10:12]}:{_d[12:14]}"
+        _stamp = _re_o.sub(r"\D", "", _rs or str(_ss.get("_ps_start", "")))[:14]
+        _seed = f"{_ss.get('user_name', '')}|{_ss.get('current_task_name', '')}|{_stamp}"
+        _s0 = max(0, int(_ss.get("q_idx", 0) or 0))
+        _tail = _ql[_s0:]
+        _rnd_o.Random(_seed).shuffle(_tail)
+        _ql[_s0:] = _tail
+    _ss["_qord_sig"] = (id(_ql), tuple(str(r.get("題目ID", "")) for r in _ql))
 
 def load_dynamic_data():
     """assignments + logs（相容舊版呼叫，不用快取）"""
@@ -5550,8 +5604,11 @@ if not st.session_state.quiz_loaded:
                                 pending_ids = q_ids_set
                                 # V2.9.550：接續上一次作答 → 記下上次最後作答的題目，載入後跳到下一題
                                 st.session_state.pop("_resume_after_qid", None)
+                                st.session_state.pop("_resume_seed_start", None)  # V2.9.624
                                 if _mode == "⏩ 快速作答-接續上一次作答":
-                                    st.session_state["_resume_after_qid"] = _last_task_qid(user_name, task_id_key) or "-"
+                                    _lq, _ls = _last_task_attempt(user_name, task_id_key)  # V2.9.624
+                                    st.session_state["_resume_after_qid"] = _lq or _last_task_qid(user_name, task_id_key) or "-"
+                                    st.session_state["_resume_seed_start"] = _ls
 
                             if not hasattr(st.session_state, "_is_practice_defined"):
                                 _is_practice = _is_practice if "_is_practice" in dir() else False
@@ -6444,6 +6501,11 @@ if st.session_state.quiz_loaded:
     if 'answered_count' not in st.session_state:
         st.session_state['answered_count'] = 0
 
+    # V2.9.624：單字、文法（單選）題目順序打亂（要在接續作答之前，接續才找得到位置）
+    try:
+        _qord_shuffle()
+    except Exception:
+        pass
     # V2.9.550：快速作答-接續上一次作答 → 跳到上次最後作答的下一題
     if "_resume_after_qid" in st.session_state:
         _rq = str(st.session_state.pop("_resume_after_qid") or "")
