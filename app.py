@@ -168,7 +168,8 @@ except Exception as _e_jp0:
 # V2.9.617：記憶體明細（掃全部物件）只在沒人在線時寫——有人在線時跑會讓所有人卡住幾十秒
 # V2.9.618：舊執行（已被同分頁新執行取代、或分頁已關）裡的表格每分鐘清掉，舊版題庫不再一直留在記憶體
 # V2.9.619：閱讀題每篇第 1 小題限時放寬到 300 秒（要先讀完整篇文章；沒有題組的題目也算第 1 題），其他小題維持 180 秒
-VERSION = "2.9.619"
+# V2.9.620：學生登入後側邊欄和任務列表上方有「📊 我的學習報告」按鈕（免密碼、約 12 小時有效，過期回來再點一次）
+VERSION = "2.9.620"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -181,6 +182,40 @@ def _dlg_ctx():
         "is_phone": st.session_state.get("mcq_cols", 2) == 1,
         "today": get_now().date(),
     }
+
+def _my_report_url():
+    """V2.9.620：學生自己的學習報告免密碼連結（和家長連結同一種簽章，金鑰 PARENT_LINK_KEY，約 12 小時有效；by=stu 讓學習報告記成學生自己開的）"""
+    import hashlib as _hl, hmac as _hm, time as _tm
+    from urllib.parse import quote as _q
+    def _sec(k):
+        try:
+            if k in st.secrets and not hasattr(st.secrets[k], "keys"):
+                return str(st.secrets[k]).strip().strip('"')
+            for _kk in list(st.secrets.keys()):
+                _sub = st.secrets[_kk]
+                if hasattr(_sub, "keys") and k in _sub and not hasattr(_sub[k], "keys"):
+                    return str(_sub[k]).strip().strip('"')
+        except Exception:
+            pass
+        return ""
+    _name = str(st.session_state.get("user_name", "") or "").strip()
+    _base = (_sec("DASHBOARD_URL") or "https://english-dashboard-nqgpt4hvsdivkmqvslhgbu.streamlit.app/").rstrip("/") + "/"
+    _key = _sec("PARENT_LINK_KEY")
+    if not (_name and _key):
+        return _base
+    _exp = (int(_tm.time()) // 3600 + 13) * 3600   # 整點對齊，同一小時內連結不變
+    _sig = _hm.new(_key.encode(), f"P|{_name}|{_exp}".encode(), _hl.sha256).hexdigest()[:32]
+    return f"{_base}?view_stu={_q(_name)}&exp={_exp}&sig={_sig}&by=stu"
+
+def _my_report_button(key):
+    """V2.9.620：📊 我的學習報告（只給學生；開新分頁）"""
+    try:
+        if is_admin(st.session_state.get("group_id", "")):
+            return
+        st.link_button("📊 我的學習報告", _my_report_url(), use_container_width=True,
+                       help="不用輸入帳號密碼；連結約 12 小時有效，過期了回到這裡再點一次")
+    except Exception:
+        pass
 
 def _qc_default(key, total):
     """V2.9.554：題目數量預設＝全部；範圍題數變了就重設成新的全部題數"""
@@ -1474,6 +1509,7 @@ with st.sidebar:
     if st.button("🚪 登出系統", use_container_width=True, key="sidebar_logout"):
         st.session_state.clear()
         st.rerun()
+    _my_report_button("sb")  # V2.9.620
 
     # 裝置類型（登入時選定，這裡可以再改；影響選項排列與版面）
     _device = st.selectbox(
@@ -4970,6 +5006,7 @@ if not st.session_state.quiz_loaded:
     # ══════════════════════════════════════════════════════════════════════
     user_name = st.session_state.user_name
     today_dt  = get_now().date()
+    _my_report_button("main")  # V2.9.620
 
     # V2.9.601：日文跟讀（只有指定帳號和老師看得到；正在練時這裡畫練習畫面並停止）
     if jpp is not None:
