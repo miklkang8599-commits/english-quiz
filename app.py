@@ -170,7 +170,8 @@ except Exception as _e_jp0:
 # V2.9.619：閱讀題每篇第 1 小題限時放寬到 300 秒（要先讀完整篇文章；沒有題組的題目也算第 1 題），其他小題維持 180 秒
 # V2.9.620：學生登入後側邊欄和任務列表上方有「📊 我的學習報告」按鈕（免密碼、約 12 小時有效，過期回來再點一次）
 # V2.9.621：登入頁加大標題「✏️ 英文練習系統」和說明（學生常和學習報告搞混），登入框標題改成「練習系統登入」
-VERSION = "2.9.621"
+# V2.9.622：限時倒數改在瀏覽器裡跑，不再每秒在伺服器重跑（學生按 Enter 碰到重跑時答案被吃掉、輸入格不見）
+VERSION = "2.9.622"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -986,17 +987,26 @@ def _qt_timer(scope: str, limit: int, label: str = "剩餘時間") -> bool:
     if _t.time() >= deadline:
         return True
 
-    @st.fragment(run_every=1)
-    def _qt_countdown():
-        remain = int(deadline - _t.time() + 0.999)
-        if remain <= 0:
-            st.rerun()
-        mm, sx = divmod(remain, 60)
-        txt = f"{mm} 分 {sx:02d} 秒" if mm else f"{sx} 秒"
-        col = "#d93025" if remain <= 10 else "inherit"
-        st.markdown(f"<div style='font-size:1.05rem;font-weight:600;color:{col}'>⏱️ {label}：{txt}</div>",
-                    unsafe_allow_html=True)
-    _qt_countdown()
+    # V2.9.622：倒數改在瀏覽器裡跑（原本 st.fragment(run_every=1) 每秒在伺服器重跑一次，
+    # 學生按 Enter 剛好碰到這一秒的重跑時，答案會被吃掉＝「輸入格不見了／答案送不出去」）。
+    # 時間到時由瀏覽器按一下隱藏的按鈕，整頁重跑一次，上面的 deadline 檢查就會判定逾時。
+    import re as _re_qt, json as _js_qt
+    import streamlit.components.v1 as _cv_qt
+    remain = max(0.0, deadline - _t.time())
+    _bk = "qtgo_" + _re_qt.sub(r"[^0-9A-Za-z_]", "_", k)[-60:]
+    st.markdown(f"<style>.st-key-{_bk}{{display:none !important}}</style>", unsafe_allow_html=True)
+    st.button("⏰", key=_bk)
+    _cv_qt.html(
+        "<div id='t' style=\"font-family:sans-serif;font-size:1.05rem;font-weight:600\"></div><script>"
+        f"var end=Date.now()+{remain:.3f}*1000+600,lbl={_js_qt.dumps(label)},fired=false;"
+        "function tick(){var r=Math.max(0,Math.ceil((end-Date.now())/1000)),m=Math.floor(r/60),s=r%60;"
+        "var el=document.getElementById('t');el.style.color=r<=10?'#d93025':'#31333F';"
+        "el.textContent='⏱️ '+lbl+'：'+(m?m+' 分 '+(s<10?'0':'')+s+' 秒':s+' 秒');"
+        "if(r<=0&&!fired){fired=true;try{var b=window.parent.document.querySelector("
+        f"'.st-key-{_bk} button');if(b)b.click();}}catch(e){{}}}}"
+        "if(!fired)setTimeout(tick,250);}tick();</script>",
+        height=32,
+    )
     return False
 
 def _log_timeout(q: dict, limit: int):
