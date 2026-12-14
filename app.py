@@ -171,7 +171,8 @@ except Exception as _e_jp0:
 # V2.9.620：學生登入後側邊欄和任務列表上方有「📊 我的學習報告」按鈕（免密碼、約 12 小時有效，過期回來再點一次）
 # V2.9.621：登入頁加大標題「✏️ 英文練習系統」和說明（學生常和學習報告搞混），登入框標題改成「練習系統登入」
 # V2.9.622：限時倒數改在瀏覽器裡跑，不再每秒在伺服器重跑（學生按 Enter 碰到重跑時答案被吃掉、輸入格不見）
-VERSION = "2.9.622"
+# V2.9.623：快速答題／英選中答完後，等自動跳題的那一秒先顯示「➡️ 下一題」按鈕（萬一沒有自動跳題，學生可以自己按）
+VERSION = "2.9.623"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -8210,6 +8211,9 @@ if st.session_state.quiz_loaded:
         else:
             # 剛答完：標記，用 time.sleep(1) 讓畫面顯示結果後再跳
             st.session_state['_quick_shown'] = True
+            # V2.9.623：萬一沒有自動跳題，學生可以自己按（按下去整頁重跑，上面就會跳到下一題）
+            st.button("➡️ 下一題（沒有自動跳題時按這裡）", key=f"quick_next_fb_{st.session_state.q_idx}",
+                      type="primary", use_container_width=True)
             import time as _tq; _tq.sleep(1)
             st.rerun()
 
@@ -8226,6 +8230,9 @@ if st.session_state.quiz_loaded:
             st.rerun()
         else:
             st.session_state['_ec_shown'] = True
+            # V2.9.623：萬一沒有自動跳題，學生可以自己按
+            st.button("➡️ 下一題（沒有自動跳題時按這裡）", key=f"ec_next_fb_{st.session_state.q_idx}",
+                      type="primary", use_container_width=True)
             import time as _teq; _teq.sleep(1)
             st.rerun()
 
