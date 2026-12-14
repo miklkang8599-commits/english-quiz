@@ -169,7 +169,8 @@ except Exception as _e_jp0:
 # V2.9.618：舊執行（已被同分頁新執行取代、或分頁已關）裡的表格每分鐘清掉，舊版題庫不再一直留在記憶體
 # V2.9.619：閱讀題每篇第 1 小題限時放寬到 300 秒（要先讀完整篇文章；沒有題組的題目也算第 1 題），其他小題維持 180 秒
 # V2.9.620：學生登入後側邊欄和任務列表上方有「📊 我的學習報告」按鈕（免密碼、約 12 小時有效，過期回來再點一次）
-VERSION = "2.9.620"
+# V2.9.621：登入頁加大標題「✏️ 英文練習系統」和說明（學生常和學習報告搞混），登入框標題改成「練習系統登入」
+VERSION = "2.9.621"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -1392,6 +1393,8 @@ if not st.session_state.get('logged_in', False):
     if df_s is None or df_s.empty:
         load_students_only.clear()
         df_s = load_students_only()
+    st.title("✏️ 英文練習系統")  # V2.9.621：學生常和學習報告搞混
+    st.caption("這裡是做題目的練習網站。要看作答紀錄，登入後點「📊 我的學習報告」。")
     _, c, _ = st.columns([1, 1.2, 1])
     with c:
         if df_s is None or df_s.empty:
@@ -1400,7 +1403,7 @@ if not st.session_state.get('logged_in', False):
                 load_students_only.clear()
                 st.rerun()
             st.stop()
-        st.markdown("### 🔵 系統登入")
+        st.markdown("### 🔵 練習系統登入")
         # 作答裝置：V2.9.551 依瀏覽器的 User-Agent 自動判斷（手機→手機，筆電/桌機/平板→電腦/平板）；
         # 判斷不出來才沿用上次的選擇（記在網址 ?device=），預設電腦/平板。學生仍可手動改。
         _dev_opts = ["📱 手機", "💻 電腦/平板"]
