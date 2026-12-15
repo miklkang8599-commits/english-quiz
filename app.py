@@ -175,7 +175,8 @@ except Exception as _e_jp0:
 # V2.9.624：單字、文法（單選）任務題目順序打亂（每次開始換順序；接續上一次作答會還原同一個順序）
 # V2.9.625：文法單選題目也打亂順序（V2.9.624 把題型 mcq 當成別的題型，沒有打亂）
 # V2.9.626：拼單字鍵盤模式跳到下一題後，游標自動放進輸入格，學生可以直接打字
-VERSION = "2.9.626"
+# V2.9.627：閱讀題答完看解析時，限時倒數暫停（題組整篇的計時也暫停），按下一題才繼續
+VERSION = "2.9.627"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -6556,6 +6557,21 @@ if st.session_state.quiz_loaded:
         st.session_state[_q_timer_key] = _time_sys.time()
     _q_elapsed  = int(_time_sys.time() - st.session_state[_q_timer_key])
     _idle_limit = 90
+    # V2.9.627：答完看解析的時間不算在限時裡（閱讀題組整篇共用的計時也暫停），
+    #            按下一題後倒數從原本剩下的時間繼續，不會一進下一題就「時間到」
+    try:
+        _qp_at = st.session_state.get("_qt_pause_at")
+        if st.session_state.get("show_analysis"):
+            if not _qp_at:
+                st.session_state["_qt_pause_at"] = _time_sys.time()
+        elif _qp_at:
+            _qp_gap = max(0.0, _time_sys.time() - float(_qp_at))
+            _qp_dl = st.session_state.get("_qt_deadlines") or {}
+            for _qp_k in list(_qp_dl.keys()):
+                _qp_dl[_qp_k] = _qp_dl[_qp_k] + _qp_gap
+            st.session_state.pop("_qt_pause_at", None)
+    except Exception:
+        st.session_state.pop("_qt_pause_at", None)
     # V2.9.544：閱讀題組的小題不單題計時（只算整個題組的時間）
     try:
         _cur_q0 = st.session_state.quiz_list[st.session_state.q_idx]
