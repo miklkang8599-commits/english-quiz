@@ -174,7 +174,8 @@ except Exception as _e_jp0:
 # V2.9.623：快速答題／英選中答完後，等自動跳題的那一秒先顯示「➡️ 下一題」按鈕（萬一沒有自動跳題，學生可以自己按）
 # V2.9.624：單字、文法（單選）任務題目順序打亂（每次開始換順序；接續上一次作答會還原同一個順序）
 # V2.9.625：文法單選題目也打亂順序（V2.9.624 把題型 mcq 當成別的題型，沒有打亂）
-VERSION = "2.9.625"
+# V2.9.626：拼單字鍵盤模式跳到下一題後，游標自動放進輸入格，學生可以直接打字
+VERSION = "2.9.626"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -7649,16 +7650,16 @@ if st.session_state.quiz_loaded:
                         )
                         import streamlit.components.v1 as _components
                         # 手機不自動點選輸入框，免得系統鍵盤跳出把畫面推走（改用下方螢幕鍵盤）
+                        # V2.9.626：跳到新的一題後，游標自動放進這一題的輸入格（找這一題自己的格子，最多重試 5 秒）；
+                        #            內容每題不同，瀏覽器才會每題重新執行
                         if st.session_state.get('mcq_cols', 2) != 1:
                             _components.html(
-                                """<script>
-                                function focusLastInput() {
-                                    var inputs = window.parent.document.querySelectorAll('input[type="text"]');
-                                    if (inputs.length > 0) { var el = inputs[inputs.length-1]; el.focus(); el.select(); }
-                                }
-                                setTimeout(focusLastInput, 100);
-                                setTimeout(focusLastInput, 300);
-                                </script>""", height=0
+                                "<script>/*q" + str(st.session_state.q_idx) + "_" + str(__import__("time").time()) + "*/"
+                                "var sel='.st-key-" + _phys_key + " input',n=0;"
+                                "function f(){try{var d=window.parent.document,el=d.querySelector(sel);"
+                                "if(el&&!el.disabled){if(d.activeElement!==el){el.focus();}if(d.activeElement===el)return;}}catch(e){}"
+                                "if(++n<35)setTimeout(f,150);}"
+                                "setTimeout(f,50);</script>", height=0
                             )
                     if _phys_val:
                         # 第一次 Enter：直接轉大寫並送出（不需要第二次）
