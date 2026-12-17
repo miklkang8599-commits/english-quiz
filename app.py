@@ -177,7 +177,8 @@ except Exception as _e_jp0:
 # V2.9.626：拼單字鍵盤模式跳到下一題後，游標自動放進輸入格，學生可以直接打字
 # V2.9.627：閱讀題答完看解析時，限時倒數暫停（題組整篇的計時也暫停），按下一題才繼續
 # V2.9.628：學生任務列表依題型分組加標題（拼單字、單選、閱讀…），同題型再依版本、年度、冊、課排序
-VERSION = "2.9.628"
+# V2.9.629：按「開始」載入題目加快——題目ID整批組好（原本逐列組整個題庫，還做兩次，學生等不及連按會更慢）
+VERSION = "2.9.629"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -764,6 +765,11 @@ def _bank_ids(df):
         return set(_s)
     except Exception:
         return set()
+
+def _qids(df, pfx=""):
+    """V2.9.629：整張表的題目ID（版本_年度_冊編號_單元_課編號_句編號），和逐列 apply 的結果相同但快很多"""
+    _c = [df[c].tolist() if c in df.columns else [""] * len(df) for c in ("版本", "年度", "冊編號", "單元", "課編號", "句編號")]
+    return [f"{pfx}{a}_{b}_{c}_{d}_{e}_{g}" for a, b, c, d, e, g in zip(*_c)]
 
 def _core_for_ids(ids=None):
     """V2.9.615：任務的題目都在目前題庫裡就直接用；有找不到的題目才重新讀一次題庫（最多每 5 分鐘一次）"""
@@ -5417,9 +5423,7 @@ if not st.session_state.quiz_loaded:
                             if is_reading_task:
                                 df_r2 = df_r.copy()
                                 if '題目ID' not in df_r2.columns:
-                                    df_r2['題目ID'] = df_r2.apply(
-                                        lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                    )
+                                    df_r2['題目ID'] = _qids(df_r2, "R_")
                                 retry_r = df_r2[df_r2['題目ID'].isin(q_ids_set)].copy()
                                 if not retry_r.empty:
                                     records = retry_r.to_dict('records')
@@ -5444,15 +5448,15 @@ if not st.session_state.quiz_loaded:
                             else:
                                 _all_dfs = []
                                 df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
-                                df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                                df_q2['題目ID'] = _qids(df_q2)
                                 df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
-                                df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                                df_q2['題目ID'] = _qids(df_q2)
                                 rq = df_q2[df_q2['題目ID'].isin(q_ids_set)].copy()
                                 if not rq.empty: _all_dfs.append(rq)
                                 if not df_v.empty:
                                     dv2 = df_v.copy()
                                     dv2['單元'] = dv2.get('單元', '拼單字')
-                                    dv2['題目ID'] = dv2.apply(lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1)
+                                    dv2['題目ID'] = _qids(dv2, "V_")
                                     rv = dv2[dv2['題目ID'].isin(q_ids_set)].copy()
                                     if not rv.empty:
                                         vocab_cfg_str2 = _vcfg_base(arow.get('單字設定', ''))
@@ -5464,7 +5468,7 @@ if not st.session_state.quiz_loaded:
                                         _all_dfs.append(rv)
                                 if not df_rm.empty:
                                     drm2 = df_rm.copy()
-                                    drm2['題目ID'] = drm2.apply(lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1)
+                                    drm2['題目ID'] = _qids(drm2, "RM_")
                                     rrm = drm2[drm2['題目ID'].isin(q_ids_set)].copy()
                                     if not rrm.empty:
                                         rrm['_type'] = 'reading_mcq'
@@ -5501,7 +5505,7 @@ if not st.session_state.quiz_loaded:
                                 # 純單字任務
                                 if is_vocab_task and not df_v.empty:
                                     dv_r = df_v.copy()
-                                    dv_r['題目ID'] = dv_r.apply(lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1)
+                                    dv_r['題目ID'] = _qids(dv_r, "V_")
                                     rv_r = dv_r[dv_r['題目ID'].isin(q_ids_set)].copy()
                                     if not rv_r.empty:
                                         vocab_cfg_str3 = _vcfg_base(arow.get('單字設定', ''))
@@ -5670,9 +5674,7 @@ if not st.session_state.quiz_loaded:
                               if is_reading_task:
                                   df_r2 = df_r.copy()
                                   if '題目ID' not in df_r2.columns:
-                                      df_r2['題目ID'] = df_r2.apply(
-                                          lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_r2['題目ID'] = _qids(df_r2, "R_")
                                   pending = df_r2[df_r2['題目ID'].isin(pending_ids)].copy()
                                   if not pending.empty:
                                       records = pending.to_dict('records')
@@ -5700,9 +5702,7 @@ if not st.session_state.quiz_loaded:
                                   # 純單字任務
                                   df_v2 = df_v.copy() if not df_v.empty else pd.DataFrame()
                                   if not df_v2.empty and '題目ID' not in df_v2.columns:
-                                      df_v2['題目ID'] = df_v2.apply(
-                                          lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_v2['題目ID'] = _qids(df_v2, "V_")
                                   pending = df_v2[df_v2['題目ID'].isin(
                                       {q for q in pending_ids if q.startswith('V_')} |
                                       {f"V_{q}" for q in pending_ids if not any(q.startswith(p) for p in ('V_','R_','RM_','LP_','LS_'))}
@@ -5740,9 +5740,7 @@ if not st.session_state.quiz_loaded:
                               elif is_rm_task:
                                   df_rm2 = df_rm.copy() if not df_rm.empty else pd.DataFrame()
                                   if not df_rm2.empty and '題目ID' not in df_rm2.columns:
-                                      df_rm2['題目ID'] = df_rm2.apply(
-                                          lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_rm2['題目ID'] = _qids(df_rm2, "RM_")
                                   pending = df_rm2[df_rm2['題目ID'].isin(pending_ids)].copy() if not df_rm2.empty else pd.DataFrame()
                                   if not pending.empty:
                                       records = pending.to_dict('records')
@@ -5848,26 +5846,18 @@ if not st.session_state.quiz_loaded:
                               elif is_mixed_task:
                                   df_q, df_s, df_mcq = _core_for_ids(pending_ids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                   df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
-                                  df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                                  df_q2['題目ID'] = _qids(df_q2)
                                   df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
-                                  df_q2['題目ID'] = df_q2.apply(
-                                      lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1
-                                  )
+                                  df_q2['題目ID'] = _qids(df_q2)
                                   df_r2 = df_r.copy() if not df_r.empty else pd.DataFrame()
                                   if not df_r2.empty and '題目ID' not in df_r2.columns:
-                                      df_r2['題目ID'] = df_r2.apply(
-                                          lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_r2['題目ID'] = _qids(df_r2, "R_")
                                   df_v2 = df_v.copy() if not df_v.empty else pd.DataFrame()
                                   if not df_v2.empty and '題目ID' not in df_v2.columns:
-                                      df_v2['題目ID'] = df_v2.apply(
-                                          lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_v2['題目ID'] = _qids(df_v2, "V_")
                                   df_rm2 = df_rm.copy() if not df_rm.empty else pd.DataFrame()
                                   if not df_rm2.empty and '題目ID' not in df_rm2.columns:
-                                      df_rm2['題目ID'] = df_rm2.apply(
-                                          lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                                      )
+                                      df_rm2['題目ID'] = _qids(df_rm2, "RM_")
                                   # 各題型只用對應格式比對（避免重複）
                                   _raw_v   = {q for q in pending_ids if q.startswith('V_')}
                                   _raw_r   = {q for q in pending_ids if q.startswith('R_') and not q.startswith('RM_')}
@@ -5948,11 +5938,9 @@ if not st.session_state.quiz_loaded:
                                   # 直接從 df_q 取出未完成題目載入（優先用題目ID清單）
                                 df_q, df_s, df_mcq = _core_for_ids(pending_ids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                 df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
-                                df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                                df_q2['題目ID'] = _qids(df_q2)
                                 df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
-                                df_q2['題目ID'] = df_q2.apply(
-                                    lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1
-                                )
+                                df_q2['題目ID'] = _qids(df_q2)
                                 pending_q = df_q2[df_q2['題目ID'].isin(pending_ids)].copy()
                                 if pending_q.empty and pending_ids:
                                     # ID 比對失敗：顯示診斷資訊
