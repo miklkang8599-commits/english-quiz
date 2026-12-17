@@ -176,7 +176,8 @@ except Exception as _e_jp0:
 # V2.9.625：文法單選題目也打亂順序（V2.9.624 把題型 mcq 當成別的題型，沒有打亂）
 # V2.9.626：拼單字鍵盤模式跳到下一題後，游標自動放進輸入格，學生可以直接打字
 # V2.9.627：閱讀題答完看解析時，限時倒數暫停（題組整篇的計時也暫停），按下一題才繼續
-VERSION = "2.9.627"
+# V2.9.628：學生任務列表依題型分組加標題（拼單字、單選、閱讀…），同題型再依版本、年度、冊、課排序
+VERSION = "2.9.628"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -821,6 +822,44 @@ def _sort_task_names(names):
     def _key(n):
         return re.sub(r'^\[T\d+\]\s*', '', str(n)).strip().lower()
     return sorted(names, key=_key)
+
+# V2.9.628：學生任務列表的題型標題與順序
+_TASK_HEADS = ["🔤 拼單字", "✅ 單選", "📖 閱讀", "🧩 重組", "🎧 聽力音標", "🎧 聽力重組", "🎤 朗讀", "📚 綜合", "🏆 競賽"]
+_TASK_KIND_HEAD = {"拼單字": 0, "單字": 0, "單選": 1, "閱讀單句": 2, "閱讀": 2, "重組": 3,
+                   "聽力音標": 4, "聽力重組": 5, "朗讀": 6, "混合": 7, "混合任務": 7, "集合任務": 7,
+                   "競賽": 8, "競賽模式": 8}
+
+def _task_head_no(name, ttype=""):
+    """任務屬於哪個題型標題（_TASK_HEADS 的序號）"""
+    t = str(ttype or "").strip()
+    if t in ("競賽", "混合"):
+        return _TASK_KIND_HEAD[t]
+    first = re.sub(r'^\[T\d+\]\s*', '', str(name)).split('-')[0].strip()
+    return _TASK_KIND_HEAD.get(first, _TASK_KIND_HEAD.get(t, 7))
+
+def _task_nat(v):
+    """自然排序：課2 在課10 前面；中括號、引號不算"""
+    s = re.sub(r"[\[\]'\"\s]+", " ", str(v or "")).strip().lower()
+    return tuple((0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.findall(r'[0-9]+|[^0-9]+', s))
+
+def _task_sort_key(name, ttype=""):
+    """題型 → 版本 → 年度 → 冊 → 課 → 單元 → 起始題 → 名稱"""
+    n = re.sub(r'^\[T\d+\]\s*', '', str(name)).strip()
+    head = _task_head_no(name, ttype)
+    g = re.match(r'^[^-]+-(.*?)-?(\[[^\]]*\]|[^-\[\]]*)年-冊(.*?)-課(.*?)(?=-|$)(.*)$', n)
+    if not g:
+        return (head, 1, (), (), (), (), (), (), _task_nat(n))
+    mid, year, book, rest = g.group(1), g.group(2), g.group(3), g.group(4) + g.group(5)
+    if ']-[' in mid:
+        unit, ver = mid.split(']-[', 1)
+    elif mid.startswith('[') or '-' not in mid:
+        unit, ver = '', mid
+    else:
+        unit, ver = mid.split('-', 1)
+    b = re.match(r'^(\[[^\]]*\][^-]*|[^-]*)(.*)$', rest)
+    s = re.search(r'-起始(\d+)', b.group(2))
+    return (head, 0, _task_nat(ver), _task_nat(year), _task_nat(book), _task_nat(b.group(1)),
+            _task_nat(unit), _task_nat(s.group(1) if s else ''), _task_nat(n))
 
 def _get_ls_qid(row):
     """產生聽力句子重組題目ID：LS_版本_年度_冊編號_單元_課編號_句編號"""
@@ -5156,12 +5195,19 @@ if not st.session_state.quiz_loaded:
                 continue
             my_tasks.append(arow)
 
-    # 依序號後的名稱排序（移除 [Txxxxxxxx] 前綴）
-    my_tasks.sort(key=lambda r: re.sub(r'^\[T\d+\]\s*', '', str(r.get('任務名稱',''))).strip().lower())
+    # V2.9.628：先依題型，再依版本、年度、冊、課排序
+    my_tasks.sort(key=lambda r: _task_sort_key(r.get('任務名稱', ''), r.get('類型', '')))
+    _task_heads = [_task_head_no(r.get('任務名稱', ''), r.get('類型', '')) for r in my_tasks]
 
     if my_tasks:
         st.markdown("<h2 style='margin-bottom:0'>📋 我的任務</h2>", unsafe_allow_html=True)
         for _task_idx, arow in enumerate(my_tasks):
+            _th = _task_heads[_task_idx]
+            if _task_idx == 0 or _task_heads[_task_idx - 1] != _th:   # V2.9.628 題型標題
+                st.markdown(f"<h3 style='margin:14px 0 4px;padding:6px 12px;border-left:6px solid #4a90d9;"
+                            f"background:rgba(74,144,217,.12);border-radius:4px'>{_TASK_HEADS[_th]}"
+                            f"<span style='font-size:.95rem;font-weight:400'>　{_task_heads.count(_th)} 個任務</span></h3>",
+                            unsafe_allow_html=True)
             task_name    = arow.get('任務名稱', '未命名')
             task_id_key  = arow.get('任務編號', '') or ''
             # 若任務編號欄位空白，從任務名稱的 [Txxxxxxx] 提取
@@ -5978,7 +6024,8 @@ if not st.session_state.quiz_loaded:
                 df_a_rv = df_a_rv[df_a_rv['對象班級'].apply(
                     lambda v: user_group in [g.strip() for g in str(v).split(',')]
                 )]
-            task_opts   = ["（請選擇任務）"] + _sort_task_names(df_a_rv['任務名稱'].tolist())
+            _rv_tt      = dict(zip(df_a_rv['任務名稱'], df_a_rv['類型'])) if '類型' in df_a_rv.columns else {}
+            task_opts   = ["（請選擇任務）"] + sorted(df_a_rv['任務名稱'].tolist(), key=lambda n: _task_sort_key(n, _rv_tt.get(n, '')))   # V2.9.628
             sel_rv_task = st.selectbox("選擇任務", task_opts, key="rv_task")
             if sel_rv_task != "（請選擇任務）":
                 task_row = df_a_rv[df_a_rv['任務名稱'] == sel_rv_task].iloc[0]
