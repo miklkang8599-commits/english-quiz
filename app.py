@@ -178,7 +178,8 @@ except Exception as _e_jp0:
 # V2.9.627：閱讀題答完看解析時，限時倒數暫停（題組整篇的計時也暫停），按下一題才繼續
 # V2.9.628：學生任務列表依題型分組加標題（拼單字、單選、閱讀…），同題型再依版本、年度、冊、課排序
 # V2.9.629：按「開始」載入題目加快——題目ID整批組好（原本逐列組整個題庫，還做兩次，學生等不及連按會更慢）
-VERSION = "2.9.629"
+# V2.9.630：學生任務列表的任務預設收合，點任務名稱才展開作答方式
+VERSION = "2.9.630"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -5265,7 +5266,7 @@ if not st.session_state.quiz_loaded:
                 done_cnt, all_done = 0, False
             status_icon = "🏆" if is_race_task else ("🎤" if is_reading_task else "📘")
             if is_race_task:
-                with st.expander(f"{status_icon} {task_name}　{date_info}", expanded=True):
+                with st.expander(f"{status_icon} {task_name}　{date_info}", expanded=False):
                     _is_practice = False
                     btn_key = f"start_task_{_task_idx}_{task_name[:20]}"
                     if st.button("🏆 開始競賽", key=btn_key, type="primary", use_container_width=True):
@@ -5349,7 +5350,7 @@ if not st.session_state.quiz_loaded:
                             })
                             st.rerun()
             else:
-                with st.expander(f"{status_icon} {task_name}　{date_info}　共 {task_q_count} 題", expanded=True):
+                with st.expander(f"{status_icon} {task_name}　{date_info}　共 {task_q_count} 題", expanded=False):
                     # 任務說明
                     task_desc_text = str(arow.get('任務說明') or '').strip()
                     if task_desc_text and task_desc_text not in ('nan', 'None', ''):
