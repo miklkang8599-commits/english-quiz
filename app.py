@@ -179,7 +179,8 @@ except Exception as _e_jp0:
 # V2.9.628：學生任務列表依題型分組加標題（拼單字、單選、閱讀…），同題型再依版本、年度、冊、課排序
 # V2.9.629：按「開始」載入題目加快——題目ID整批組好（原本逐列組整個題庫，還做兩次，學生等不及連按會更慢）
 # V2.9.630：學生任務列表的任務預設收合，點任務名稱才展開作答方式
-VERSION = "2.9.630"
+# V2.9.631：導師中心「📋 任務列表」先列出題型分類（預設收合），點分類才列出任務；搜尋時自動展開
+VERSION = "2.9.631"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -4022,28 +4023,44 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
             for teacher, tab_container in teacher_map.items():
                 with tab_container:
                     df_teacher = df_a2[df_a2['_teacher'] == teacher]
-                    # 分頁顯示任務
+                    # V2.9.631：先列出題型分類（預設收合），點分類才畫裡面的任務；搜尋時自動展開
                     TASK_PAGE = 50
-                    total_tasks = len(df_teacher)
-                    total_task_pages = max(1, (total_tasks + TASK_PAGE - 1) // TASK_PAGE)
-                    task_page_key = f"task_page_{teacher}"
-                    cur_task_page = st.session_state.get(task_page_key, 0)
 
-                    if total_task_pages > 1:
-                        tp1, tp2, tp3 = st.columns([1, 3, 1])
-                        if tp1.button("◀", key=f"tp_prev_{teacher}", disabled=cur_task_page==0):
-                            st.session_state[task_page_key] = cur_task_page - 1
-                            st.rerun()
-                        tp2.caption(f"第 {cur_task_page+1}/{total_task_pages} 頁（共 {total_tasks} 個任務）")
-                        if tp3.button("▶", key=f"tp_next_{teacher}", disabled=cur_task_page>=total_task_pages-1):
-                            st.session_state[task_page_key] = cur_task_page + 1
-                            st.rerun()
-                        t_start = cur_task_page * TASK_PAGE
-                        df_teacher_page = df_teacher.iloc[t_start:t_start+TASK_PAGE]
-                    else:
-                        df_teacher_page = df_teacher
+                    def _tl_toggle(k, v):
+                        st.session_state[k] = v
 
-                    for idx, row in df_teacher_page.iterrows():
+                    def _tl_rows(df):
+                        """依分類畫標題列，展開的分類才逐一交出 (idx, row)"""
+                        _filt = len(df_a2) != _tl_n0
+                        _tts  = df['類型'].tolist() if '類型' in df.columns else [''] * len(df)
+                        _cats = {}
+                        for _p, (_nm, _tt) in enumerate(zip(df['任務名稱'].tolist(), _tts)):
+                            if re.match(r'^\[D\d+\]', str(_nm)):   # 對話練習排第一
+                                _cats.setdefault(-1, []).append((_task_nat(_nm), _p))
+                            else:
+                                _sk = _task_sort_key(_nm, _tt)
+                                _cats.setdefault(_sk[0], []).append((_sk, _p))
+                        for _c in sorted(_cats):
+                            _pos  = [p for _, p in sorted(_cats[_c])]
+                            _head = "🗣️ 對話練習" if _c < 0 else _TASK_HEADS[_c]
+                            _ck   = f"_tl_cat_{teacher}_{_c}" + ("_f" if _filt else "")
+                            _copen = st.session_state.get(_ck, _filt)
+                            st.button(f"{'▼' if _copen else '▶'}　{_head}　（{len(_pos)} 個任務）", key=f"btn{_ck}",
+                                      use_container_width=True, type="primary" if _copen else "secondary",
+                                      on_click=_tl_toggle, args=(_ck, not _copen))
+                            if not _copen:
+                                continue
+                            _pages = max(1, (len(_pos) + TASK_PAGE - 1) // TASK_PAGE)
+                            _pk    = f"task_page_{teacher}_{_c}"
+                            _pg    = min(st.session_state.get(_pk, 0), _pages - 1)
+                            if _pages > 1:
+                                tp1, tp2, tp3 = st.columns([1, 3, 1])
+                                tp1.button("◀", key=f"tp_prev_{teacher}_{_c}", disabled=_pg == 0, on_click=_tl_toggle, args=(_pk, _pg - 1))
+                                tp2.caption(f"第 {_pg+1}/{_pages} 頁（共 {len(_pos)} 個任務）")
+                                tp3.button("▶", key=f"tp_next_{teacher}_{_c}", disabled=_pg >= _pages - 1, on_click=_tl_toggle, args=(_pk, _pg + 1))
+                            yield from df.iloc[_pos[_pg * TASK_PAGE:(_pg + 1) * TASK_PAGE]].iterrows()
+
+                    for idx, row in _tl_rows(df_teacher):
                         task_name    = row.get('任務名稱', '未命名')
                         task_group   = row.get('對象班級', row.get('對象', ''))
                         task_start   = row.get('開始日期', '')
