@@ -183,7 +183,8 @@ except Exception as _e_jp0:
 # V2.9.632：每天凌晨 3:00 自動重新啟動（釋放記憶體）；登入頁註明凌晨 3:00 系統維修
 # V2.9.633：競賽、聽力、復習模式、老師頁面產生題目ID改快（逐列 apply → _rowmap），避免一人開始任務拖慢全部人
 # V2.9.634：單選題只有 (A)(B)(C) 三個選項時，(C) 原本切不出來、只顯示兩個選項，改好
-VERSION = "2.9.634"
+# V2.9.635：單選題選項打亂時，解析上方列出原題和原選項順序（標出正確答案），解析的選項代號才對得上
+VERSION = "2.9.635"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -8320,6 +8321,21 @@ if st.session_state.quiz_loaded:
         if is_mcq:
             mcq_analysis = str(q.get('解析') or q.get('單選解析') or '').strip()
             if mcq_analysis:
+                # V2.9.635：選項打亂過時，先列出原題和原選項順序（解析裡的 (A)(B)(C) 是原題的代號）
+                try:
+                    import html as _h635
+                    _seq635 = [o for o in "ABCD" if parsed_opts.get(o, "")]
+                    if _seq635 and list(mcq_order) != _seq635:
+                        _ol635 = "".join(
+                            f"<div>{'✅' if o == ans_key.upper() else '　'} ({o}) {_h635.escape(parsed_opts[o])}</div>"
+                            for o in _seq635)
+                        st.markdown(
+                            "<div style='border:1px solid #d0d7de;border-radius:8px;padding:8px 12px;margin:6px 0;'>"
+                            "<div style='color:#666;font-size:.9rem;'>📋 原題（剛才的選項順序有打亂，解析裡的 (A)(B)(C) 指的是下面原題的順序）</div>"
+                            f"<div style='font-weight:600;margin:4px 0;white-space:pre-wrap;'>{_h635.escape(_q_body)}</div>"
+                            f"{_ol635}</div>", unsafe_allow_html=True)
+                except Exception:
+                    pass
                 st.info(f"📝 解析：{mcq_analysis}")
     st.divider()
     _show_retry = (_practice_mode or (_quick_mode and is_reading)) and st.session_state.get('show_analysis', False)
