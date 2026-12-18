@@ -182,7 +182,8 @@ except Exception as _e_jp0:
 # V2.9.631：導師中心「📋 任務列表」先列出題型分類（預設收合），點分類才列出任務；搜尋時自動展開
 # V2.9.632：每天凌晨 3:00 自動重新啟動（釋放記憶體）；登入頁註明凌晨 3:00 系統維修
 # V2.9.633：競賽、聽力、復習模式、老師頁面產生題目ID改快（逐列 apply → _rowmap），避免一人開始任務拖慢全部人
-VERSION = "2.9.633"
+# V2.9.634：單選題只有 (A)(B)(C) 三個選項時，(C) 原本切不出來、只顯示兩個選項，改好
+VERSION = "2.9.634"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -8018,7 +8019,8 @@ if st.session_state.quiz_loaded:
             else:
                 next_opts = [o for o in ["A","B","C","D"] if o > opt]
                 if next_opts:
-                    pattern = rf'\(\s*{opt}\s*\)\s*(.*?)\s*\(\s*{next_opts[0]}\s*\)'
+                    # V2.9.634：選項到「下一個任何選項」或題目結尾為止（原本 C 一定要接 (D)，只有三個選項的題目 C 會不見）
+                    pattern = rf'\(\s*{opt}\s*\)\s*(.*?)\s*(?=\(\s*[{"".join(next_opts)}]\s*\)|$)'
                 else:
                     pattern = rf'\(\s*{opt}\s*\)\s*(.*?)$'
                 m = re.search(pattern, mcq_full, re.DOTALL)
