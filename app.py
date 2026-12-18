@@ -181,7 +181,8 @@ except Exception as _e_jp0:
 # V2.9.630：學生任務列表的任務預設收合，點任務名稱才展開作答方式
 # V2.9.631：導師中心「📋 任務列表」先列出題型分類（預設收合），點分類才列出任務；搜尋時自動展開
 # V2.9.632：每天凌晨 3:00 自動重新啟動（釋放記憶體）；登入頁註明凌晨 3:00 系統維修
-VERSION = "2.9.632"
+# V2.9.633：競賽、聽力、復習模式、老師頁面產生題目ID改快（逐列 apply → _rowmap），避免一人開始任務拖慢全部人
+VERSION = "2.9.633"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -812,6 +813,11 @@ def _qids(df, pfx=""):
     _c = [df[c].tolist() if c in df.columns else [""] * len(df) for c in ("版本", "年度", "冊編號", "單元", "課編號", "句編號")]
     return [f"{pfx}{a}_{b}_{c}_{d}_{e}_{g}" for a, b, c, d, e, g in zip(*_c)]
 
+def _rowmap(df, fn):
+    """V2.9.633：逐列算值，結果和 df.apply(fn, axis=1) 相同；先整張轉成 dict 再算，大題庫快幾十倍
+    （原本每列都建一個 Series，學生開始任務、競賽、聽力、復習時整張題庫跑一次，會把全部人的畫面一起拖慢）"""
+    return [fn(r) for r in df.to_dict("records")]
+
 def _core_for_ids(ids=None):
     """V2.9.615：任務的題目都在目前題庫裡就直接用；有找不到的題目才重新讀一次題庫（最多每 5 分鐘一次）"""
     df_q, df_s, df_mcq = load_core_data()
@@ -935,7 +941,7 @@ def _get_lp_distractors(df_lp, correct_row, n=3):
             return int(str(r.get('總編號', '0')).split('-')[0])
         except:
             return 999
-    others['_dist'] = others.apply(lambda r: abs(_num(r) - correct_num), axis=1)
+    others['_dist'] = _rowmap(others, lambda r: abs(_num(r) - correct_num))
     others = others.sort_values('_dist').drop_duplicates('KK符號')
     return others.head(n).to_dict('records')
 
@@ -2895,9 +2901,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                     if t1_diff:
                         df_t1_scope = df_t1_scope[df_t1_scope["難度"].isin(t1_diff)]
 
-                df_t1_scope["題目ID"] = df_t1_scope.apply(
-                    lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1
-                )
+                df_t1_scope["題目ID"] = _rowmap(df_t1_scope, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                 total_in_scope = len(df_t1_scope)
 
                 sc1, sc2 = st.columns(2)
@@ -2975,9 +2979,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                     if mc_diff:
                         df_mcq_scope = df_mcq_scope[df_mcq_scope["難度"].isin(mc_diff)]
 
-                df_mcq_scope["題目ID"] = df_mcq_scope.apply(
-                    lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1
-                )
+                df_mcq_scope["題目ID"] = _rowmap(df_mcq_scope, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                 mc_total = len(df_mcq_scope)
                 mcs1, mcs2 = st.columns(2)
                 mc_sent_opts = sorted(df_mcq_scope["句編號"].unique(), key=lambda x: int(x) if str(x).isdigit() else 0)
@@ -3024,9 +3026,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
             else:
                 df_r2 = df_r.copy()
                 if '題目ID' not in df_r2.columns:
-                    df_r2['題目ID'] = df_r2.apply(
-                        lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                    )
+                    df_r2['題目ID'] = _rowmap(df_r2, lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
                 if '單元' not in df_r2.columns:
                     df_r2['單元'] = '朗讀'
 
@@ -3094,9 +3094,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
             else:
                 df_v2 = df_v.copy()
                 if '題目ID' not in df_v2.columns:
-                    df_v2['題目ID'] = df_v2.apply(
-                        lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                    )
+                    df_v2['題目ID'] = _rowmap(df_v2, lambda r: f"V_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
 
                 st.markdown("**⚙️ 單字題範圍**（空白 = 全部適用）")
                 vc_ = st.columns(5)
@@ -3218,9 +3216,7 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
             else:
                 df_rm2 = df_rm.copy()
                 if '題目ID' not in df_rm2.columns:
-                    df_rm2['題目ID'] = df_rm2.apply(
-                        lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                    )
+                    df_rm2['題目ID'] = _rowmap(df_rm2, lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
 
                 st.markdown("**⚙️ 閱讀單句範圍**")
                 rmc_ = st.columns(5)
@@ -4303,11 +4299,9 @@ if is_admin(st.session_state.group_id) and st.session_state.view_mode == "管理
                                 def _get_task_questions(qids):
                                     df_q, df_s, df_mcq = _core_for_ids(qids)  # V2.9.615：不再每次開始任務都重新下載整個題庫
                                     df_q2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
-                                    df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                                    df_q2['題目ID'] = _rowmap(df_q2, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                                     df_q2 = df_q2.drop_duplicates(subset='題目ID', keep='last')
-                                    df_q2['題目ID'] = df_q2.apply(
-                                        lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1
-                                    )
+                                    df_q2['題目ID'] = _rowmap(df_q2, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                                     norm_ids = set(qid[2:] if qid.startswith('V_') else qid for qid in qids)
                                     return df_q2[df_q2['題目ID'].isin(norm_ids)].to_dict('records')
         
@@ -4775,7 +4769,7 @@ CREATE TABLE IF NOT EXISTS students (
             if task_ids_t4 is not None:
                 df_mcq2 = df_mcq.copy() if not df_mcq.empty else pd.DataFrame()
                 if not df_mcq2.empty:
-                    df_mcq2['題目ID'] = df_mcq2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                    df_mcq2['題目ID'] = _rowmap(df_mcq2, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                     df_rev_mcq = df_mcq2[df_mcq2['題目ID'].isin(task_ids_t4)].copy()
                 else:
                     df_rev_mcq = pd.DataFrame()
@@ -4844,7 +4838,7 @@ CREATE TABLE IF NOT EXISTS students (
         
             if task_ids_t4 is not None:
                 df_q2 = df_q.copy()
-                df_q2['題目ID'] = df_q2.apply(lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                df_q2['題目ID'] = _rowmap(df_q2, lambda r: f"{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                 df_rev_q2 = df_q2[df_q2['題目ID'].isin(task_ids_t4)].copy()
             else:
                 st.info("請先選擇任務後套用篩選，即可顯示重組題講解。")
@@ -4901,7 +4895,7 @@ CREATE TABLE IF NOT EXISTS students (
             if task_ids_t4 is not None:
                 df_rm2 = df_rm.copy() if not df_rm.empty else pd.DataFrame()
                 if not df_rm2.empty:
-                    df_rm2['題目ID'] = df_rm2.apply(lambda r: f"RM_{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}", axis=1)
+                    df_rm2['題目ID'] = _rowmap(df_rm2, lambda r: f"RM_{r['版本']}_{r['年度']}_{r['冊編號']}_{r['單元']}_{r['課編號']}_{r['句編號']}")
                     df_rev_rm = df_rm2[df_rm2['題目ID'].isin(task_ids_t4)].copy()
                 else:
                     df_rev_rm = pd.DataFrame()
@@ -4961,7 +4955,7 @@ CREATE TABLE IF NOT EXISTS students (
             if task_ids_t4 is not None:
                 df_r2 = df_r.copy() if not df_r.empty else pd.DataFrame()
                 if not df_r2.empty:
-                    df_r2['題目ID'] = df_r2.apply(lambda r: f"R_{r['版本']}_{r['年度']}_{r['冊編號']}_{r.get('單元','')}_{r['課編號']}_{r['句編號']}", axis=1)
+                    df_r2['題目ID'] = _rowmap(df_r2, lambda r: f"R_{r['版本']}_{r['年度']}_{r['冊編號']}_{r.get('單元','')}_{r['課編號']}_{r['句編號']}")
                     df_rev_r = df_r2[df_r2['題目ID'].isin(task_ids_t4)].copy()
             else:
                 st.info("請先選擇任務後套用篩選，即可顯示朗讀題講解。")
@@ -5008,7 +5002,7 @@ CREATE TABLE IF NOT EXISTS students (
             if task_ids_t4 is not None:
                 df_v2 = df_v.copy() if not df_v.empty else pd.DataFrame()
                 if not df_v2.empty:
-                    df_v2['題目ID'] = df_v2.apply(lambda r: f"V_{r['版本']}_{r['年度']}_{r['冊編號']}_{r.get('單元','')}_{r['課編號']}_{r['句編號']}", axis=1)
+                    df_v2['題目ID'] = _rowmap(df_v2, lambda r: f"V_{r['版本']}_{r['年度']}_{r['冊編號']}_{r.get('單元','')}_{r['課編號']}_{r['句編號']}")
                     df_rev_v = df_v2[df_v2['題目ID'].isin(task_ids_t4)].copy()
             else:
                 st.info("請先選擇任務後套用篩選，即可顯示拼單字題講解。")
@@ -5337,42 +5331,42 @@ if not st.session_state.quiz_loaded:
                         _rq2 = pd.concat([df_q, df_mcq.assign(_type='mcq')], ignore_index=True) if not df_mcq.empty else df_q.copy()
                         if not _rq2.empty:
                             _rq2 = _rq2.copy()
-                            _rq2['題目ID'] = _rq2.apply(lambda r: _race_qid(r), axis=1)
+                            _rq2['題目ID'] = _rowmap(_rq2, lambda r: _race_qid(r))
                             _rq2 = _rq2.drop_duplicates(subset='題目ID', keep='last')
                             _m = _rq2[_rq2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
                         # 朗讀
                         if not df_r.empty:
                             _rr2 = df_r.copy()
-                            _rr2['題目ID'] = _rr2.apply(lambda r: _race_qid(r, "R_"), axis=1)
+                            _rr2['題目ID'] = _rowmap(_rr2, lambda r: _race_qid(r, "R_"))
                             _rr2['_type'] = 'reading'
                             _m = _rr2[_rr2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
                         # 拼單字
                         if not df_v.empty:
                             _rv2 = df_v.copy()
-                            _rv2['題目ID'] = _rv2.apply(lambda r: _race_qid(r, "V_"), axis=1)
+                            _rv2['題目ID'] = _rowmap(_rv2, lambda r: _race_qid(r, "V_"))
                             _rv2['_type'] = 'vocab'
                             _m = _rv2[_rv2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
                         # 閱讀單句
                         if not df_rm.empty:
                             _rrm2 = df_rm.copy()
-                            _rrm2['題目ID'] = _rrm2.apply(lambda r: _race_qid(r, "RM_"), axis=1)
+                            _rrm2['題目ID'] = _rowmap(_rrm2, lambda r: _race_qid(r, "RM_"))
                             _rrm2['_type'] = 'reading_mcq'
                             _m = _rrm2[_rrm2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
                         # 聽力音標
                         if not df_lp.empty:
                             _rlp2 = df_lp.copy()
-                            _rlp2['題目ID'] = _rlp2.apply(_get_lp_qid, axis=1)
+                            _rlp2['題目ID'] = _rowmap(_rlp2, _get_lp_qid)
                             _rlp2['_type'] = 'listen_phon'
                             _m = _rlp2[_rlp2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
                         # 聽力句子重組
                         if not df_ls.empty:
                             _rls2 = df_ls.copy()
-                            _rls2['題目ID'] = _rls2.apply(_get_ls_qid, axis=1)
+                            _rls2['題目ID'] = _rowmap(_rls2, _get_ls_qid)
                             _rls2['_type'] = 'listen_sent'
                             _m = _rls2[_rls2['題目ID'].isin(q_ids_set)].copy()
                             if not _m.empty: _race_records.extend(_m.to_dict('records'))
@@ -5534,7 +5528,7 @@ if not st.session_state.quiz_loaded:
                                 # 聽力音標
                                 if not df_lp.empty:
                                     dlp2 = df_lp.copy()
-                                    dlp2['題目ID'] = dlp2.apply(_get_lp_qid, axis=1)
+                                    dlp2['題目ID'] = _rowmap(dlp2, _get_lp_qid)
                                     dlp2['_type']  = 'listen_phon'
                                     rlp = dlp2[dlp2['題目ID'].isin(q_ids_set)].copy()
                                     if not rlp.empty:
@@ -5554,7 +5548,7 @@ if not st.session_state.quiz_loaded:
                                 # 聽力句子重組
                                 if not df_ls.empty:
                                     dls2 = df_ls.copy()
-                                    dls2['題目ID'] = dls2.apply(_get_ls_qid, axis=1)
+                                    dls2['題目ID'] = _rowmap(dls2, _get_ls_qid)
                                     dls2['_type']  = 'listen_sent'
                                     rls = dls2[dls2['題目ID'].isin(q_ids_set)].copy()
                                     if not rls.empty:
@@ -5576,7 +5570,7 @@ if not st.session_state.quiz_loaded:
                                 # 純聽力音標任務
                                 if is_lp_task and not df_lp.empty:
                                     dlp_r = df_lp.copy()
-                                    dlp_r['題目ID'] = dlp_r.apply(_get_lp_qid, axis=1)
+                                    dlp_r['題目ID'] = _rowmap(dlp_r, _get_lp_qid)
                                     rlp_r = dlp_r[dlp_r['題目ID'].isin(q_ids_set)].copy()
                                     if not rlp_r.empty:
                                         import random as _rand_lp_r
@@ -5823,7 +5817,7 @@ if not st.session_state.quiz_loaded:
                               elif is_lp_task:
                                   if not df_lp.empty:
                                       dlp2 = df_lp.copy()
-                                      dlp2['題目ID'] = dlp2.apply(_get_lp_qid, axis=1)
+                                      dlp2['題目ID'] = _rowmap(dlp2, _get_lp_qid)
                                       pending_lp = dlp2[dlp2['題目ID'].isin(pending_ids)].copy()
                                       if not pending_lp.empty:
                                           import random as _rand_lp2
@@ -5880,7 +5874,7 @@ if not st.session_state.quiz_loaded:
                               elif is_ls_task:
                                   if not df_ls.empty:
                                       dls_t = df_ls.copy()
-                                      dls_t['題目ID'] = dls_t.apply(_get_ls_qid, axis=1)
+                                      dls_t['題目ID'] = _rowmap(dls_t, _get_ls_qid)
                                       dls_t['_type']  = 'listen_sent'
                                       pending_ls = dls_t[dls_t['題目ID'].isin(pending_ids)].copy()
                                       if not pending_ls.empty:
@@ -5951,7 +5945,7 @@ if not st.session_state.quiz_loaded:
                                   pending_lp_m = pd.DataFrame()
                                   if not df_lp.empty:
                                       dlp_m = df_lp.copy()
-                                      dlp_m['題目ID'] = dlp_m.apply(_get_lp_qid, axis=1)
+                                      dlp_m['題目ID'] = _rowmap(dlp_m, _get_lp_qid)
                                       _plp = dlp_m[dlp_m['題目ID'].isin(pending_ids)].copy()
                                       if not _plp.empty:
                                           import random as _rand_lpm
@@ -5972,7 +5966,7 @@ if not st.session_state.quiz_loaded:
                                   pending_ls_m = pd.DataFrame()
                                   if not df_ls.empty:
                                       dls_m = df_ls.copy()
-                                      dls_m['題目ID'] = dls_m.apply(_get_ls_qid, axis=1)
+                                      dls_m['題目ID'] = _rowmap(dls_m, _get_ls_qid)
                                       dls_m['_type'] = 'listen_sent'
                                       _pls = dls_m[dls_m['題目ID'].isin(pending_ids)].copy()
                                       if not _pls.empty:
@@ -6129,13 +6123,11 @@ if not st.session_state.quiz_loaded:
         def _match_ids(df_src, id_set, prefix="", extra_prefix="V_"):
             """同時比對有無前綴的題目ID"""
             d = df_src.copy()
-            d['_qid']  = d.apply(lambda r: _get_qid(r, prefix), axis=1)
-            d['_qidv'] = d.apply(lambda r: _get_qid(r, extra_prefix), axis=1)
+            d['_qid']  = _rowmap(d, lambda r: _get_qid(r, prefix))
+            d['_qidv'] = _rowmap(d, lambda r: _get_qid(r, extra_prefix))
             matched = d[d['_qid'].isin(id_set) | d['_qidv'].isin(id_set)].copy()
             if not matched.empty:
-                matched['題目ID'] = matched.apply(
-                    lambda r: r['_qidv'] if r['_qidv'] in id_set else r['_qid'], axis=1
-                )
+                matched['題目ID'] = _rowmap(matched, lambda r: r['_qidv'] if r['_qidv'] in id_set else r['_qid'])
             matched = matched.drop(columns=['_qid','_qidv'], errors='ignore')
             return matched
 
@@ -6157,9 +6149,7 @@ if not st.session_state.quiz_loaded:
                         if len(_parts) >= 3:
                             _rv_short.add('_'.join(_parts[-3:]))
                     _mcq2 = df_mcq.copy()
-                    _mcq2['_short_id'] = _mcq2.apply(
-                        lambda r: f"{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1
-                    )
+                    _mcq2['_short_id'] = _rowmap(_mcq2, lambda r: f"{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
                     _fallback = _mcq2[_mcq2['_short_id'].isin(_rv_short)].copy()
                     if len(_fallback) > len(matched_m):
                         _sample_tid = list(rv_q_ids)[0]
@@ -6167,10 +6157,7 @@ if not st.session_state.quiz_loaded:
                         _ver0 = _parts0[0] if _parts0 else ''
                         _yr0  = _parts0[1] if len(_parts0) > 1 else ''
                         _bk0  = _parts0[2] if len(_parts0) > 2 else ''
-                        _fallback['題目ID'] = _fallback.apply(
-                            lambda r: f"{_ver0}_{_yr0}_{_bk0}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}",
-                            axis=1
-                        )
+                        _fallback['題目ID'] = _rowmap(_fallback, lambda r: f"{_ver0}_{_yr0}_{_bk0}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
                         _fallback = _fallback.drop(columns=['_short_id'], errors='ignore')
                         matched_m = _fallback
                 if not matched_m.empty:
@@ -6186,14 +6173,14 @@ if not st.session_state.quiz_loaded:
                     all_items.append(mv)
             if not df_r.empty:
                 dr = df_r.copy()
-                dr['題目ID'] = dr.apply(lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1)
+                dr['題目ID'] = _rowmap(dr, lambda r: f"R_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
                 mr = dr[dr['題目ID'].isin(rv_q_ids)].copy()
                 if not mr.empty:
                     mr['_type'] = 'reading'
                     all_items.append(mr)
             if not df_rm.empty:
                 drm = df_rm.copy()
-                drm['題目ID'] = drm.apply(lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}", axis=1)
+                drm['題目ID'] = _rowmap(drm, lambda r: f"RM_{r.get('版本','')}_{r.get('年度','')}_{r.get('冊編號','')}_{r.get('單元','')}_{r.get('課編號','')}_{r.get('句編號','')}")
                 mrm = drm[drm['題目ID'].isin(rv_q_ids)].copy()
                 if not mrm.empty:
                     mrm['_type'] = 'reading_mcq'
@@ -6201,7 +6188,7 @@ if not st.session_state.quiz_loaded:
             # 聽力音標
             if not df_lp.empty:
                 dlp_rv = df_lp.copy()
-                dlp_rv['題目ID'] = dlp_rv.apply(_get_lp_qid, axis=1)
+                dlp_rv['題目ID'] = _rowmap(dlp_rv, _get_lp_qid)
                 dlp_rv['_type']  = 'listen_phon'
                 mlp = dlp_rv[dlp_rv['題目ID'].isin(rv_q_ids)].copy()
                 if not mlp.empty:
@@ -6209,7 +6196,7 @@ if not st.session_state.quiz_loaded:
             # 聽力句子重組
             if not df_ls.empty:
                 dls_rv = df_ls.copy()
-                dls_rv['題目ID'] = dls_rv.apply(_get_ls_qid, axis=1)
+                dls_rv['題目ID'] = _rowmap(dls_rv, _get_ls_qid)
                 dls_rv['_type']  = 'listen_sent'
                 mls = dls_rv[dls_rv['題目ID'].isin(rv_q_ids)].copy()
                 if not mls.empty:
@@ -6234,7 +6221,7 @@ if not st.session_state.quiz_loaded:
                 (df_q['課編號'] == rv_l)
             ].copy()
             if not dq.empty:
-                dq['題目ID'] = dq.apply(lambda r: _get_qid(r), axis=1)
+                dq['題目ID'] = _rowmap(dq, lambda r: _get_qid(r))
                 all_items.append(dq)
             # 單選題
             if not df_mcq.empty:
@@ -6244,7 +6231,7 @@ if not st.session_state.quiz_loaded:
                     (df_mcq['課編號'] == rv_l)
                 ].copy()
                 if not dm.empty:
-                    dm['題目ID'] = dm.apply(lambda r: _get_qid(r), axis=1)
+                    dm['題目ID'] = _rowmap(dm, lambda r: _get_qid(r))
                     all_items.append(dm)
             # 朗讀題
             if not df_r.empty:
@@ -6254,7 +6241,7 @@ if not st.session_state.quiz_loaded:
                     (df_r['課編號'] == rv_l)
                 ].copy()
                 if not drv.empty:
-                    drv['題目ID'] = drv.apply(lambda r: f"R_{_get_qid(r)}", axis=1)
+                    drv['題目ID'] = _rowmap(drv, lambda r: f"R_{_get_qid(r)}")
                     drv['_type'] = 'reading'
                     all_items.append(drv)
             # 拼單字
@@ -6266,7 +6253,7 @@ if not st.session_state.quiz_loaded:
                 ].copy()
                 if not dvr.empty:
                     dvr['單元'] = dvr.get('單元', '拼單字')
-                    dvr['題目ID'] = dvr.apply(lambda r: f"V_{_get_qid(r)}", axis=1)
+                    dvr['題目ID'] = _rowmap(dvr, lambda r: f"V_{_get_qid(r)}")
                     dvr['_type'] = 'vocab'
                     all_items.append(dvr)
             # 閱讀單句
@@ -6277,13 +6264,13 @@ if not st.session_state.quiz_loaded:
                     (df_rm['課編號'] == rv_l)
                 ].copy()
                 if not drm.empty:
-                    drm['題目ID'] = drm.apply(lambda r: f"RM_{_get_qid(r)}", axis=1)
+                    drm['題目ID'] = _rowmap(drm, lambda r: f"RM_{_get_qid(r)}")
                     drm['_type'] = 'reading_mcq'
                     all_items.append(drm)
             # 聽力音標（依範圍）
             if not df_lp.empty:
                 dlp_range = df_lp.copy()
-                dlp_range['題目ID'] = dlp_range.apply(_get_lp_qid, axis=1)
+                dlp_range['題目ID'] = _rowmap(dlp_range, _get_lp_qid)
                 dlp_range['_type']  = 'listen_phon'
                 # 依版本/年度/冊/課篩選（聽力音標沒有年度/冊/課欄位，只用版本）
                 if rv_v:
