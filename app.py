@@ -180,7 +180,8 @@ except Exception as _e_jp0:
 # V2.9.629：按「開始」載入題目加快——題目ID整批組好（原本逐列組整個題庫，還做兩次，學生等不及連按會更慢）
 # V2.9.630：學生任務列表的任務預設收合，點任務名稱才展開作答方式
 # V2.9.631：導師中心「📋 任務列表」先列出題型分類（預設收合），點分類才列出任務；搜尋時自動展開
-VERSION = "2.9.631"
+# V2.9.632：每天凌晨 3:00 自動重新啟動（釋放記憶體）；登入頁註明凌晨 3:00 系統維修
+VERSION = "2.9.632"
 
 def _dlg_ctx():
     """V2.9.555：給對話練習模組的共用資料"""
@@ -353,6 +354,44 @@ def _ns_stats():
         return ""
 
 _ns_track()  # V2.9.618
+
+# V2.9.632：每天凌晨 3:00（台灣時間）自動重新啟動一次（不管有沒有人在線），把程式累積留著的記憶體全部還給系統，效果和 Reboot 一樣。
+#        做法：背景執行緒看時間，到了就用同一個指令把自己整個換成新的程式（os.execv，同一個容器、同一個網址）；
+#        /tmp 放當天記號，避免同一天重複做；紀錄裡會有一行 [RESTART]
+def _auto_restart_start():
+    import threading
+    if any(t.name == "auto-restart" and t.is_alive() for t in threading.enumerate()):
+        return
+    def _loop():
+        import time as _tm, os as _os, sys as _sys
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo as _ZI
+        while True:
+            _tm.sleep(20)
+            try:
+                _n = _dt.now(_ZI("Asia/Taipei"))
+                if _n.hour != 3 or _n.minute >= 15:
+                    continue
+                _mk = f"/tmp/_auto_restart_{_n.strftime('%Y%m%d')}"
+                if _os.path.exists(_mk):
+                    continue
+                with open(_mk, "w") as _f:
+                    _f.write(_n.isoformat())
+                with open("/proc/self/cmdline", "rb") as _f:
+                    _args = [a.decode() for a in _f.read().split(b"\0") if a]
+                print(f"[RESTART] {_n.strftime('%m-%d %H:%M:%S')} 凌晨定時重新啟動 rss={_mem_mb()}MB "
+                      f"sessions={_mem_sessions()} cmd={' '.join(_args[:4])}", flush=True)
+                _sys.stdout.flush()
+                _sys.stderr.flush()
+                _os.execv(_sys.executable, [_sys.executable] + _args[1:])
+            except Exception as _e:
+                try:
+                    print(f"[RESTART] 失敗：{_e!r}", flush=True)
+                except Exception:
+                    pass
+    threading.Thread(target=_loop, daemon=True, name="auto-restart").start()
+
+_auto_restart_start()
 
 @st.cache_resource
 def _mem_state():
@@ -1514,6 +1553,7 @@ if not st.session_state.get('logged_in', False):
         df_s = load_students_only()
     st.title("✏️ 英文練習系統")  # V2.9.621：學生常和學習報告搞混
     st.caption("這裡是做題目的練習網站。要看作答紀錄，登入後點「📊 我的學習報告」。")
+    st.caption("🔧 每天凌晨 3:00 系統維修（自動重新啟動約 1 分鐘），這段時間請不要作答或查看。")  # V2.9.632
     _, c, _ = st.columns([1, 1.2, 1])
     with c:
         if df_s is None or df_s.empty:
